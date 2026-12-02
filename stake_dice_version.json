@@ -1,6 +1,6 @@
 {
-  "version": "2.3.0",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v2.3.0/StakeDiceOverlay.exe",
-  "sha256": "23067597ad3ebfac3a44ed0ed9988a66adc2e59660e1bd71d18426dbc89822f8",
+  "version": "2.3.1",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v2.3.1/StakeDiceOverlay.exe",
+  "sha256": "bd44e657e195bb0daa7d162b1710673c26ee2465fb09d4299b0162d70926364a",
   "notes": "Game Mult box sync & reload re-apply, 2-phase Loss Mult switch (4x->2x), Step->1 manual reset, out-of-balance auto-stop, Reset defaults (0.00011250|4x|10)."
 }
