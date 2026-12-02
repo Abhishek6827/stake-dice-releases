@@ -1,0 +1,6 @@
+{
+  "version": "2.2.0",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v2.2.0/StakeDiceOverlay.exe",
+  "sha256": "f8f918bb5c4e0ad7d37de0468e4b479355c5abe1fd042897d73cb8577c177662",
+  "notes": "Incremental goal baseline, 5 strategies (incl. 2-Tier Recovery), Step Hit %, Step-4 reload, timer, resize, F9 hide, and auto-updater."
+}
