@@ -1,6 +1,6 @@
 {
-  "version": "2.3.1",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v2.3.1/StakeDiceOverlay.exe",
-  "sha256": "bd44e657e195bb0daa7d162b1710673c26ee2465fb09d4299b0162d70926364a",
-  "notes": "Game Mult box sync & reload re-apply, 2-phase Loss Mult switch (4x->2x), Step->1 manual reset, out-of-balance auto-stop, Reset defaults (0.00011250|4x|10)."
+  "version": "2.3.2",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v2.3.2/StakeDiceOverlay.exe",
+  "sha256": "2b47f55e7b2ad95ba9e814160b731bac9d1f274197055ccaf663a790cc82c451",
+  "notes": "90s slow-PC page reload patience (instant break on fast laptops), 2-frame blue Bet button verify, and responsive scaling."
 }
