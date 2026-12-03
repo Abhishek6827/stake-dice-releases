@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      2.7.2
+// @version      2.7.3
 // @description  Wait-B Trigger (0.1 -> Step), Host Config & Remote Start/Stop All Sync, Public HTTPS Tunnel + Auto-PC1 Discovery, Clear Reload-Stop Button.
 // @match        *://*/*casino/games/*dice*
 // @updateURL    https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js
@@ -19,10 +19,10 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '2.7.2';
+  const APP_VERSION = '2.7.3';
   const MANIFEST_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_version.json';
   const SCRIPT_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js';
-  const DEFAULT_SYNC_URL = 'http://192.168.31.193:8765';
+  const DEFAULT_SYNC_URL = 'http://192.168.31.193:18765';
   const STORAGE_KEY = 'stake_dice_hud_v2_state';
   const RESET_DEFAULTS = {
     basePrice: '0.00011250',
@@ -258,7 +258,7 @@
 
   root.innerHTML = `
     <div id="sd-hdr" style="display:flex;justify-content:space-between;align-items:center;background:#162238;padding:6px 10px;user-select:none;flex-shrink:0;">
-      <span style="color:#34d399;font-weight:700;">Stake Dice HUD v2.7.2</span>
+      <span style="color:#34d399;font-weight:700;">Stake Dice HUD v2.7.3</span>
       <div style="display:flex;gap:4px;">
         <button id="sd-col" style="background:#1e3a8a;color:#bfdbfe;border:0;border-radius:4px;padding:2px 7px;font-weight:700;">Collapse</button>
         <button id="sd-upd" style="background:#1e293b;color:#cbd5e1;border:0;border-radius:4px;padding:2px 7px;font-weight:700;">Update</button>
@@ -674,7 +674,11 @@
     $('sd-sync').value = pubUrl;
     cfg.syncUrl = pubUrl;
     saveState();
-    const pubSnap = await gmJson(`${pubUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom)}&device_id=${encodeURIComponent(deviceId)}`, 'GET', null, 4500);
+    let pubSnap = await gmJson(`${pubUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom)}&device_id=${encodeURIComponent(deviceId)}`, 'GET', null, 6500);
+    if (!pubSnap || !pubSnap.ok) {
+      await new Promise((r) => setTimeout(r, 800));
+      pubSnap = await gmJson(`${pubUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom)}&device_id=${encodeURIComponent(deviceId)}`, 'GET', null, 6500);
+    }
     if (applyUniversalSnapshot(pubSnap, !running)) {
       render();
       $('sd-status').textContent = `Auto-connected Public HTTPS (${syncDevs}d)!`;

@@ -1,8 +1,8 @@
 {
-  "version": "2.7.2",
-  "script_version": "2.7.2",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v2.7.2/StakeDiceOverlay.exe",
+  "version": "2.7.3",
+  "script_version": "2.7.3",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v2.7.3/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "c50797879368b42bf659b553082f8e34ae43d70f5ee38cef579438a25e79091c",
-  "notes": "Fix Host showing Err when Pub ON (Host now routes self-sync over loopback 127.0.0.1:8765), 4.5s HTTPS tunnel timeout & hardened iOS GM/fetch fallback."
+  "sha256": "95d98037556734b3cd3bd8342e6e6a06cfd2c5055be070bb420a52df4f251d72",
+  "notes": "Dedicated sync port 18765 (avoids 8765 local-preview collision), Windows SO_EXCLUSIVEADDRUSE, Cloudflare tunnel readiness verification before PC1 publish, and 6.5s mobile PC1 retry."
 }
