@@ -1,6 +1,8 @@
 {
-  "version": "2.3.4",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v2.3.4/StakeDiceOverlay.exe",
-  "sha256": "a50701622494eb76da04678630dfa7a2431ff66957247fcbcade97db24374e79",
-  "notes": "Dedicated visible Loss Deficit / Tier 2 Recovery line in Desktop HUD and iOS/Web script."
+  "version": "2.4.0",
+  "script_version": "2.4.0",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v2.4.0/StakeDiceOverlay.exe",
+  "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
+  "sha256": "7473014825f971309a8e71820377cc5b6739d153229069670f134d03b7643e85",
+  "notes": "Multi-device LAN Universal Profit & Tier-2 Loss Deficit Sync across PCs & phones + Userscript auto-update."
 }
