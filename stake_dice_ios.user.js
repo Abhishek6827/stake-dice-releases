@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      3.1.0
-// @description  Host-Only Manual Sync Bet, Header Balance & Profit Tracker, Host-Only Min Run Guard, Wait-B Trigger, LAN/HTTPS Auto-Sync.
+// @version      3.1.1
+// @description  Clean Mobile HUD (PC-only Connect button, Host-Only Manual Sync Bet, Header Device Tracker, Host-Only Min Run, LAN/HTTPS Auto-Sync).
 // @match        *://*/*casino/games/*dice*
 // @updateURL    https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js
 // @downloadURL  https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js
@@ -20,7 +20,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '3.1.0';
+  const APP_VERSION = '3.1.1';
   const MANIFEST_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_version.json';
   const SCRIPT_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js';
   const DEFAULT_SYNC_URL = 'http://192.168.31.193:18765';
@@ -356,7 +356,7 @@
 
   root.innerHTML = `
     <div id="sd-hdr" style="display:flex;justify-content:space-between;align-items:center;background:#162238;padding:6px 8px;user-select:none;flex-shrink:0;gap:4px;">
-      <span style="color:#34d399;font-weight:700;white-space:nowrap;">Stake HUD v3.1.0</span>
+      <span style="color:#34d399;font-weight:700;white-space:nowrap;">Stake HUD v3.1.1</span>
       <div style="display:flex;gap:3px;font-size:10px;">
         <button id="sd-trk" style="background:#0f766e;color:#ccfbf1;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Tracker</button>
         <button id="sd-col" style="background:#1e3a8a;color:#bfdbfe;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Collapse</button>
@@ -383,11 +383,9 @@
             <button id="sd-noreload" type="button" style="width:100%;background:${cfg.disableLoopOnReload ? '#d97706' : '#1e293b'};color:${cfg.disableLoopOnReload ? '#ffffff' : '#fbbf24'};border:1px solid #475569;padding:4px 6px;border-radius:4px;font-weight:700;cursor:pointer;">Reload Stop: ${cfg.disableLoopOnReload ? 'ON' : 'OFF'}</button>
           </div>
         </div>
-        <div style="display:flex;gap:4px;margin-top:4px;align-items:center;">
-          <button id="sd-sync-def" style="background:#0f766e;color:#ccfbf1;border:0;border-radius:4px;padding:3px 6px;font-weight:700;">PC1</button>
-          <input id="sd-sync" placeholder="LAN/HTTPS Sync URL" value="${cfg.syncUrl || ''}" style="flex:1;background:#1e293b;color:#67e8f9;border:0;padding:3px 4px;border-radius:4px;">
-          <input id="sd-room" placeholder="Room" value="${cfg.syncRoom || 'default'}" style="width:54px;background:#1e293b;color:#fbbf24;border:0;padding:3px 4px;border-radius:4px;">
-          <span id="sd-sync-st" style="color:#64748b;font-weight:700;min-width:30px;text-align:right;">Off</span>
+        <div style="display:flex;gap:6px;margin-top:4px;align-items:center;">
+          <button id="sd-sync-def" style="flex:1;background:#0f766e;color:#ccfbf1;border:0;border-radius:4px;padding:4px 8px;font-weight:700;cursor:pointer;">PC</button>
+          <span id="sd-sync-st" style="color:#64748b;font-weight:700;min-width:34px;text-align:right;">Off</span>
         </div>
         <div style="display:flex;gap:4px;margin-top:4px;align-items:center;">
           <select id="sd-strat" style="flex:1;background:#1e293b;color:#a7f3d0;border:0;padding:4px;border-radius:4px;">
@@ -399,11 +397,6 @@
           <label id="sd-low-wrap" style="display:${cfg.strategy === 'wait_b_trigger' ? 'flex' : 'none'};align-items:center;gap:2px;color:#34d399;font-weight:700;">
             Low <input id="sd-low" value="${cfg.lowBet || '0.1'}" style="width:46px;background:#1e293b;color:#34d399;border:0;padding:3px;border-radius:4px;text-align:center;">
           </label>
-          <select id="sd-prec" style="background:#1e293b;color:#38bdf8;border:0;padding:4px;border-radius:4px;">
-            <option value="auto" ${cfg.precision === 'auto' ? 'selected' : ''}>auto</option>
-            <option value="crypto8" ${cfg.precision === 'crypto8' ? 'selected' : ''}>crypto8</option>
-            <option value="inr" ${cfg.precision === 'inr' ? 'selected' : ''}>inr</option>
-          </select>
         </div>
       </div>
       <div style="display:flex;gap:4px;margin-top:4px;">
@@ -600,7 +593,7 @@
     if (hc.interval !== undefined) { cfg.interval = Math.max(0.4, parseFloat(hc.interval) || 2.0); $('sd-int').value = String(cfg.interval); }
     if (hc.profit_goal !== undefined) { cfg.profitGoal = String(hc.profit_goal); $('sd-goal').value = cfg.profitGoal; }
     if (hc.stop_loss !== undefined) { cfg.stopLoss = String(hc.stop_loss); $('sd-sl').value = cfg.stopLoss; }
-    if (hc.precision_mode !== undefined) { cfg.precision = String(hc.precision_mode); $('sd-prec').value = cfg.precision; }
+    if (hc.precision_mode !== undefined) { cfg.precision = String(hc.precision_mode); }
     if (hc.strategy !== undefined) {
       cfg.strategy = String(hc.strategy);
       $('sd-strat').value = cfg.strategy;
@@ -929,10 +922,9 @@
     cfg.strategy = $('sd-strat').value;
     $('sd-tiers-wrap').style.display = (cfg.strategy === 'tiered_recovery' || cfg.strategy === 'wait_b_trigger') ? 'flex' : 'none';
     $('sd-low-wrap').style.display = cfg.strategy === 'wait_b_trigger' ? 'flex' : 'none';
-    cfg.precision = $('sd-prec').value;
-    cfg.syncUrl = cleanSyncBase($('sd-sync').value);
-    $('sd-sync').value = cfg.syncUrl;
-    cfg.syncRoom = $('sd-room').value.trim() || 'default';
+    cfg.precision = cfg.precision || 'auto';
+    cfg.syncUrl = cleanSyncBase(cfg.syncUrl);
+    cfg.syncRoom = String(cfg.syncRoom || 'default').trim() || 'default';
     needsGameMult = true;
     saveState();
     render();
@@ -944,29 +936,27 @@
     saveState();
   };
 
-  ['sd-base', 'sd-gmult', 'sd-mult', 'sd-steps', 'sd-tiers', 'sd-low', 'sd-swstep', 'sd-amult', 'sd-rel', 'sd-rwait', 'sd-int', 'sd-goal', 'sd-sl', 'sd-strat', 'sd-prec', 'sd-sync', 'sd-room'].forEach((id) => {
+  ['sd-base', 'sd-gmult', 'sd-mult', 'sd-steps', 'sd-tiers', 'sd-low', 'sd-swstep', 'sd-amult', 'sd-rel', 'sd-rwait', 'sd-int', 'sd-goal', 'sd-sl', 'sd-strat'].forEach((id) => {
     $(id).addEventListener('change', syncInputs);
   });
 
   $('sd-sync-def').onclick = async () => {
-    $('sd-sync').value = DEFAULT_SYNC_URL;
     cfg.syncUrl = DEFAULT_SYNC_URL;
-    cfg.syncRoom = $('sd-room').value.trim() || 'default';
+    cfg.syncRoom = String(cfg.syncRoom || 'default').trim() || 'default';
     saveState();
-    $('sd-status').textContent = 'Connecting PC1 (LAN / Auto-Public)...';
+    $('sd-status').textContent = 'Connecting PC (LAN / Auto-Public)...';
     const lanSnap = await gmJson(`${DEFAULT_SYNC_URL}/sync/state?room=${encodeURIComponent(cfg.syncRoom)}&device_id=${encodeURIComponent(deviceId)}`, 'GET', null, 1500);
     if (applyUniversalSnapshot(lanSnap, !running)) {
       render();
-      $('sd-status').textContent = `Connected PC1 LAN (${syncDevs}d)!`;
+      $('sd-status').textContent = `Connected PC LAN (${syncDevs}d)!`;
       return;
     }
-    $('sd-status').textContent = 'LAN blocked — finding PC1 Public URL...';
+    $('sd-status').textContent = 'LAN blocked — finding PC Public URL...';
     const pubUrl = await discoverPublicUrl(cfg.syncRoom);
     if (!pubUrl) {
-      $('sd-status').textContent = 'No PC1 Public URL found — tap Host + Public on PC1';
+      $('sd-status').textContent = 'No PC Public URL found — tap Host + Public on PC';
       return;
     }
-    $('sd-sync').value = pubUrl;
     cfg.syncUrl = pubUrl;
     saveState();
     let pubSnap = await gmJson(`${pubUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom)}&device_id=${encodeURIComponent(deviceId)}`, 'GET', null, 4000);

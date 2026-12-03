@@ -1,8 +1,8 @@
 {
-  "version": "3.1.0",
-  "script_version": "3.1.0",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v3.1.0/StakeDiceOverlay.exe",
+  "version": "3.1.1",
+  "script_version": "3.1.1",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v3.1.1/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "0445a219eced19b3a8969ff52e1973c05b2ddeef2b0a18ea167c21dd1b44bbb0",
-  "notes": "v3.1.0: Host-Only Manual Sync Bet button (Amt + X, updates Game Mult then fires identical bet across all connected devices), Header Device Tracker (Start/Live balance, Running/Stopped, Reload & independent earnings), proportional Preview scaling, left UI cleanup, and input-preserving Reset Stats."
+  "sha256": "09b2684fe05c28d423e6ffc6586e393b417700cac91ebcd7c1f4a50a94eb18a0",
+  "notes": "v3.1.1: Clean Mobile HUD (PC-only connect button + live status; removed URL bar, default Room box & auto currency selector), Host-only Manual Sync Bet (Amt + X), Header Device Tracker, and input-preserving Reset Stats."
 }
