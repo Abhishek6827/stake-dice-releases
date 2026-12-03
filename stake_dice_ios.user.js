@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      3.0.0
-// @description  Per-Device Header Balance & Profit Tracker, Host-Only Min Run Guard, Wait-B Trigger, LAN/HTTPS Auto-Sync.
+// @version      3.1.0
+// @description  Host-Only Manual Sync Bet, Header Balance & Profit Tracker, Host-Only Min Run Guard, Wait-B Trigger, LAN/HTTPS Auto-Sync.
 // @match        *://*/*casino/games/*dice*
 // @updateURL    https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js
 // @downloadURL  https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js
@@ -20,7 +20,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '3.0.0';
+  const APP_VERSION = '3.1.0';
   const MANIFEST_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_version.json';
   const SCRIPT_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js';
   const DEFAULT_SYNC_URL = 'http://192.168.31.193:18765';
@@ -356,7 +356,7 @@
 
   root.innerHTML = `
     <div id="sd-hdr" style="display:flex;justify-content:space-between;align-items:center;background:#162238;padding:6px 8px;user-select:none;flex-shrink:0;gap:4px;">
-      <span style="color:#34d399;font-weight:700;white-space:nowrap;">Stake HUD v3.0.0</span>
+      <span style="color:#34d399;font-weight:700;white-space:nowrap;">Stake HUD v3.1.0</span>
       <div style="display:flex;gap:3px;font-size:10px;">
         <button id="sd-trk" style="background:#0f766e;color:#ccfbf1;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Tracker</button>
         <button id="sd-col" style="background:#1e3a8a;color:#bfdbfe;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Collapse</button>
@@ -436,6 +436,7 @@
   let running = false;
   let starting = false;
   let roundInFlight = false;
+  let manualBusy = false;
   let syncPollBusy = false;
   let trackerMode = false;
   let latestSnap = null;
@@ -627,7 +628,6 @@
     }
     $('sd-sync-st').textContent = cfg.minActiveEnabled ? `${runDevs}/${syncDevs}d` : `${syncDevs}d`;
     $('sd-sync-st').style.color = '#34d399';
-    if (trackerMode) renderTracker();
 
     const cfgSeq = Number(snap.config_seq) || 0;
     if (cfgSeq > (Number(sess.lastConfigSeq) || 0)) {
@@ -648,11 +648,21 @@
         if (running) running = false;
         $('sd-status').textContent = 'Stopped by Host Remote STOP';
         saveState();
+        if (trackerMode) renderTracker();
         return true;
       }
       saveState();
       if (remCmd === 'START' && !running && !starting) {
         startLoop();
+        return true;
+      }
+      if (remCmd === 'MANUAL_BET') {
+        const mBet = String(snap.manual_bet || '').trim();
+        const mMult = String(snap.manual_mult || cfg.gameMult || '1.3944').trim();
+        saveState();
+        if (mBet && !running && !starting && !roundInFlight && !manualBusy) {
+          runSingleManualBet(mBet, mMult);
+        }
         return true;
       }
     }
@@ -725,6 +735,7 @@
       $('sd-status').textContent = triggerResumeMsg;
       setTimeout(() => startLoop(), 50);
     }
+    if (trackerMode) renderTracker();
     return true;
   }
 
@@ -852,12 +863,13 @@
       const lb = esc(r.balance || '-');
       const dp = parseFloat(r.profit) || 0;
       const gp = parseFloat(r.goal_profit) || 0;
-      const dpTxt = `${dp > 0 ? '+' : ''}${formatNum(dp, dec)}`;
+      const earnedVal = goal > 0 ? gp : dp;
+      const dpTxt = `${earnedVal > 0 ? '+' : ''}${formatNum(earnedVal, dec)}`;
       const gpPct = goal > 0 ? ` (${((gp / goal) * 100).toFixed(1)}% goal)` : '';
       return `<div style="background:#0f172a;border-left:3px solid ${stCol};border-radius:4px;padding:5px 6px;font-family:monospace;font-size:10px;line-height:1.35;">` +
         `<div style="display:flex;justify-content:space-between;font-weight:700;"><span style="color:#e2e8f0;">${did}</span><span style="color:${stCol};">${stLbl}</span></div>` +
         `<div style="color:#94a3b8;">Bal: ${sb} → <span style="color:#fbbf24;">${lb}</span> | R:${Number(r.rounds) || 0}(${Number(r.wins) || 0}/${Number(r.losses) || 0})</div>` +
-        `<div style="color:${dp >= 0 ? '#34d399' : '#f87171'};font-weight:700;">Device Earned: ${dpTxt}${gpPct}</div>` +
+        `<div style="color:${earnedVal >= 0 ? '#34d399' : '#f87171'};font-weight:700;">Device Earned: ${dpTxt}${gpPct}</div>` +
         `</div>`;
     }).join('') || '<div style="color:#64748b;">No device data yet.</div>';
   }
@@ -1380,6 +1392,99 @@
     }
   }
 
+  async function runSingleManualBet(manualBet, manualMult) {
+    if (running || starting || roundInFlight || manualBusy) return;
+    const mBet = String(manualBet || '').trim();
+    const mMult = String(manualMult || cfg.gameMult || '1.3944').trim();
+    const stake = parseFloat(mBet) || 0;
+    const payout = parseFloat(mMult) || 1.3944;
+    if (!mBet || stake <= 0 || payout < 1) return;
+
+    manualBusy = true;
+    roundInFlight = true;
+    try {
+      const inp = findBetInput();
+      const multInp = findMultiplierInput();
+      const btn = findBetButton();
+      if (!inp || !btn || btn.disabled) {
+        $('sd-status').textContent = `Manual Bet (${mBet}) skipped — Bet UI not ready`;
+        return;
+      }
+      $('sd-status').textContent = `Manual Sync: setting ${mMult}x -> ${mBet}...`;
+      if (multInp && String(multInp.value || '').trim() !== mMult) {
+        setReactInput(multInp, mMult);
+        needsGameMult = true;
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      setReactInput(inp, mBet);
+      await new Promise((r) => setTimeout(r, 70));
+
+      const before = getLatestPillInfo();
+      btn.click();
+
+      let after = null;
+      const deadline = Date.now() + 4500;
+      while (Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 80));
+        const cur = getLatestPillInfo();
+        if (cur && (!before || cur.sig !== before.sig)) {
+          after = cur;
+          break;
+        }
+      }
+      if (!after) {
+        $('sd-status').textContent = `Manual Bet (${mBet}): No roll detected`;
+        return;
+      }
+
+      const dec = resolveDecimals(mBet, cfg.precision);
+      const delta = after.isWin ? stake * Math.max(0, payout - 1) : -stake;
+      sess.rounds += 1;
+      sess.localRounds = (Number(sess.localRounds) || 0) + 1;
+      if (after.isWin) {
+        sess.wins += 1;
+        sess.localWins = (Number(sess.localWins) || 0) + 1;
+        sess.curLossStreak = 0;
+      } else {
+        sess.losses += 1;
+        sess.localLosses = (Number(sess.localLosses) || 0) + 1;
+        sess.curLossStreak += 1;
+        sess.longestLossStreak = Math.max(sess.longestLossStreak, sess.curLossStreak);
+      }
+      sess.sessionProfit += delta;
+      sess.localProfit = cleanFloat((Number(sess.localProfit) || 0) + delta);
+      sess.localGoalProfit = cleanFloat((Number(sess.localGoalProfit) || 0) + delta);
+
+      if (cfg.syncUrl) {
+        const bEv = captureLocalBalances();
+        const snap = await gmJson(`${cfg.syncUrl}/sync/event`, 'POST', {
+          room: cfg.syncRoom || 'default',
+          device_id: deviceId,
+          won: after.isWin,
+          stake: mBet,
+          payout: mMult,
+          strategy: cfg.strategy,
+          deficit_delta: '0',
+          tier1_fail_loss: '0',
+          hit_max_tier: false,
+          balance: bEv.live,
+          start_balance: bEv.start,
+          is_host: false,
+          profit_goal: cfg.profitGoal || '0',
+          stop_loss: cfg.stopLoss || '0',
+          decimals: dec,
+        });
+        applyUniversalSnapshot(snap, true);
+      }
+      saveState();
+      render();
+      $('sd-status').textContent = `Manual ${after.isWin ? 'WIN' : 'LOSS'}: ${mBet} @ ${mMult}x`;
+    } finally {
+      roundInFlight = false;
+      manualBusy = false;
+    }
+  }
+
   $('sd-start').onclick = () => {
     reloadTimerToken += 1;
     if (running) {
@@ -1389,6 +1494,11 @@
       sess.reloadWatchdogActive = false;
       saveState();
       $('sd-status').textContent = 'Stopped';
+      if (trackerMode) renderTracker();
+      if (cfg.syncUrl) {
+        const bStop = captureLocalBalances();
+        gmJson(`${cfg.syncUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}&running=0&wait_def=0&balance=${encodeURIComponent(bStop.live)}&start_bal=${encodeURIComponent(bStop.start)}`, 'GET', null, 2500);
+      }
       return;
     }
     startLoop();
@@ -1396,7 +1506,7 @@
 
   setInterval(() => { if (running) render(); }, 1000);
   setInterval(async () => {
-    if (!cfg.syncUrl || syncPollBusy || roundInFlight || starting) return;
+    if (!cfg.syncUrl || syncPollBusy || roundInFlight || starting || manualBusy) return;
     syncPollBusy = true;
     try {
       const tOut = cfg.syncUrl.startsWith('https://') ? 4000 : 2500;
@@ -1407,7 +1517,7 @@
     } finally {
       syncPollBusy = false;
     }
-  }, 1500);
+  }, 900);
 
   // Every 75s watchdog: recover reload failures / stalled loops (NEVER restarts deficit-stopped devices)
   setInterval(async () => {
