@@ -1,6 +1,6 @@
 {
-  "version": "2.3.2",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v2.3.2/StakeDiceOverlay.exe",
-  "sha256": "2b47f55e7b2ad95ba9e814160b731bac9d1f274197055ccaf663a790cc82c451",
-  "notes": "90s slow-PC page reload patience (instant break on fast laptops), 2-frame blue Bet button verify, and responsive scaling."
+  "version": "2.3.3",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v2.3.3/StakeDiceOverlay.exe",
+  "sha256": "d3db573c47cdb07b273ea49a8f619e2585d7ed0d1db659f5dde20ffa79577b5c",
+  "notes": "Strict 60s (1-minute) post-reload wait before Bet button verify so slow PCs never misread unloading pages as grey LOSS or inactive."
 }
