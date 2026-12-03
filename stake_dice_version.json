@@ -1,8 +1,8 @@
 {
-  "version": "2.7.3",
+  "version": "2.7.4",
   "script_version": "2.7.4",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v2.7.3/StakeDiceOverlay.exe",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v2.7.4/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "95d98037556734b3cd3bd8342e6e6a06cfd2c5055be070bb420a52df4f251d72",
-  "notes": "Fix mobile HUD UI freeze (cache pill/input DOM refs, eliminate 60ms reflow storm, guard setReactInput focus stealing, skip unchanged DOM writes, touch-action/overscroll containment) + surface exact Android Public tunnel error code."
+  "sha256": "44cfe272d896750799a89e02b29c4b55974543888c7c44782c261df7461ece6d",
+  "notes": "Unified v2.7.4: fixes Desktop horizontal-mode stats text clipping (dynamic wraplength) + mobile HUD anti-freeze DOM caching, focus guard & Android tunnel error telemetry."
 }
