@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      2.9.0
-// @description  Wait-B Trigger (0.1 -> Step), Host Config & Remote Start/Stop All Sync, Public HTTPS Tunnel + Auto-PC1 Discovery, Anti-Freeze Mobile UI.
+// @version      3.0.0
+// @description  Per-Device Header Balance & Profit Tracker, Host-Only Min Run Guard, Wait-B Trigger, LAN/HTTPS Auto-Sync.
 // @match        *://*/*casino/games/*dice*
 // @updateURL    https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js
 // @downloadURL  https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js
@@ -20,7 +20,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '2.9.0';
+  const APP_VERSION = '3.0.0';
   const MANIFEST_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_version.json';
   const SCRIPT_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js';
   const DEFAULT_SYNC_URL = 'http://192.168.31.193:18765';
@@ -162,6 +162,13 @@
       goalBaseline: 0,
       goalCompleted: false,
       lastGoalStr: '',
+      startBalance: '',
+      liveBalance: '',
+      localProfit: 0,
+      localGoalProfit: 0,
+      localRounds: 0,
+      localWins: 0,
+      localLosses: 0,
       stepHits: {},
       syncResetSeq: 0,
       lastConfigSeq: 0,
@@ -224,6 +231,40 @@
         (b) => !root.contains(b) && b.textContent && b.textContent.trim().toLowerCase() === 'bet'
       ) || null;
     return cachedBetBtn;
+  }
+
+  function findLiveBalanceStr() {
+    const parseBalText = (txt) => {
+      const cleaned = String(txt || '').replace(/\s+/g, ' ').trim();
+      const m = cleaned.match(/(?:[₹$€£₿]|\b(?:INR|USD|EUR|BTC|ETH|LTC|DOGE|TRX|USDT|USDC|SOL|XRP|BNB|BCH)\b)?\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]+)?|[0-9]+(?:\.[0-9]+)?)/i);
+      if (!m || !m[1]) return '';
+      const numStr = m[1].replace(/,/g, '');
+      const val = parseFloat(numStr);
+      return Number.isFinite(val) && val >= 0 ? numStr : '';
+    };
+    const sels = [
+      '[data-testid="balance-toggle"] span',
+      '[data-testid="balance-toggle"]',
+      '[data-testid="wallet-balance"]',
+      '[data-testid="coin-toggle"] span',
+      '[data-testid="coin-toggle"]',
+      'header [class*="balance"]',
+    ];
+    for (const s of sels) {
+      const els = document.querySelectorAll(s);
+      for (const el of els) {
+        if (root.contains(el)) continue;
+        const parsed = parseBalText(el.textContent);
+        if (parsed) return parsed;
+      }
+    }
+    const btns = document.querySelectorAll('header button, nav button, [data-testid="header"] button');
+    for (const b of btns) {
+      if (root.contains(b)) continue;
+      const parsed = parseBalText(b.textContent);
+      if (parsed && parsed.includes('.')) return parsed;
+    }
+    return '';
   }
 
   let lastHudInteractAt = 0;
@@ -314,15 +355,17 @@
   ].join(';');
 
   root.innerHTML = `
-    <div id="sd-hdr" style="display:flex;justify-content:space-between;align-items:center;background:#162238;padding:6px 10px;user-select:none;flex-shrink:0;">
-      <span style="color:#34d399;font-weight:700;">Stake Dice HUD v2.9.0</span>
-      <div style="display:flex;gap:4px;">
-        <button id="sd-col" style="background:#1e3a8a;color:#bfdbfe;border:0;border-radius:4px;padding:2px 7px;font-weight:700;">Collapse</button>
-        <button id="sd-upd" style="background:#1e293b;color:#cbd5e1;border:0;border-radius:4px;padding:2px 7px;font-weight:700;">Update</button>
-        <button id="sd-hide" style="background:#1e293b;color:#93c5fd;border:0;border-radius:4px;padding:2px 7px;font-weight:700;">Hide</button>
+    <div id="sd-hdr" style="display:flex;justify-content:space-between;align-items:center;background:#162238;padding:6px 8px;user-select:none;flex-shrink:0;gap:4px;">
+      <span style="color:#34d399;font-weight:700;white-space:nowrap;">Stake HUD v3.0.0</span>
+      <div style="display:flex;gap:3px;font-size:10px;">
+        <button id="sd-trk" style="background:#0f766e;color:#ccfbf1;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Tracker</button>
+        <button id="sd-col" style="background:#1e3a8a;color:#bfdbfe;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Collapse</button>
+        <button id="sd-upd" style="background:#1e293b;color:#cbd5e1;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Upd</button>
+        <button id="sd-hide" style="background:#1e293b;color:#93c5fd;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Hide</button>
       </div>
     </div>
     <div id="sd-body" style="padding:7px;flex:1;min-height:0;box-sizing:border-box;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;-webkit-overflow-scrolling:touch;">
+      <div id="sd-main-view">
       <div id="sd-config-wrap">
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;">
           <label>Base <input id="sd-base" value="${cfg.basePrice}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:3px;border-radius:4px;"></label>
@@ -336,12 +379,8 @@
           <label>Interval(s) <input id="sd-int" value="${cfg.interval}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:3px;border-radius:4px;"></label>
           <label>Goal <input id="sd-goal" value="${cfg.profitGoal}" style="width:100%;background:#1e293b;color:#fbbf24;border:0;padding:3px;border-radius:4px;"></label>
           <label>StopLoss <input id="sd-sl" value="${cfg.stopLoss}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:3px;border-radius:4px;"></label>
-          <div style="display:flex;align-items:flex-end;gap:3px;">
-            <button id="sd-noreload" type="button" style="flex:1;background:${cfg.disableLoopOnReload ? '#d97706' : '#1e293b'};color:${cfg.disableLoopOnReload ? '#ffffff' : '#fbbf24'};border:1px solid #475569;padding:4px 4px;border-radius:4px;font-weight:700;font-size:10px;cursor:pointer;">Reload Stop: ${cfg.disableLoopOnReload ? 'ON' : 'OFF'}</button>
-          </div>
-          <div style="grid-column:1 / -1;display:flex;gap:4px;align-items:center;">
-            <button id="sd-minact" type="button" style="flex:1;background:${cfg.minActiveEnabled ? '#059669' : '#1e293b'};color:${cfg.minActiveEnabled ? '#ffffff' : '#34d399'};border:1px solid #475569;padding:4px 6px;border-radius:4px;font-weight:700;cursor:pointer;">Min Run: ${cfg.minActiveEnabled ? 'ON' : 'OFF'}</button>
-            <label style="display:flex;align-items:center;gap:3px;color:#34d399;font-weight:700;">Min <input id="sd-mincnt" value="${cfg.minActiveDevices ?? 2}" style="width:36px;background:#1e293b;color:#34d399;border:0;padding:3px;border-radius:4px;text-align:center;"></label>
+          <div style="display:flex;align-items:flex-end;">
+            <button id="sd-noreload" type="button" style="width:100%;background:${cfg.disableLoopOnReload ? '#d97706' : '#1e293b'};color:${cfg.disableLoopOnReload ? '#ffffff' : '#fbbf24'};border:1px solid #475569;padding:4px 6px;border-radius:4px;font-weight:700;cursor:pointer;">Reload Stop: ${cfg.disableLoopOnReload ? 'ON' : 'OFF'}</button>
           </div>
         </div>
         <div style="display:flex;gap:4px;margin-top:4px;align-items:center;">
@@ -375,6 +414,15 @@
       <div id="sd-status" style="color:#fbbf24;font-weight:600;margin-top:4px;font-size:11px;">Ready</div>
       <div id="sd-stats" style="background:#111c33;border-radius:6px;padding:5px;margin-top:4px;font-family:monospace;font-size:10px;line-height:1.45;"></div>
       <pre id="sd-prev" style="background:#090d16;border-radius:6px;padding:5px;margin:4px 0 0;font-size:10px;max-height:95px;overflow:auto;"></pre>
+      </div>
+      <div id="sd-trk-view" style="display:none;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
+          <span style="color:#67e8f9;font-weight:700;">DEVICE TRACKER (Bal &amp; Earned)</span>
+          <button id="sd-trk-reload" style="background:#0f766e;color:#ccfbf1;border:0;border-radius:4px;padding:3px 8px;font-weight:700;cursor:pointer;">↻ Reload</button>
+        </div>
+        <div id="sd-trk-summary" style="background:#111c33;border:1px solid #10b981;border-radius:6px;padding:6px;margin-bottom:5px;font-family:monospace;font-size:10px;line-height:1.45;"></div>
+        <div id="sd-trk-list" style="display:flex;flex-direction:column;gap:4px;max-height:240px;overflow-y:auto;"></div>
+      </div>
     </div>
   `;
   document.body.appendChild(root);
@@ -389,6 +437,8 @@
   let starting = false;
   let roundInFlight = false;
   let syncPollBusy = false;
+  let trackerMode = false;
+  let latestSnap = null;
   let reloadTimerToken = 0;
   let runStartedAt = null;
   let hidden = false;
@@ -525,17 +575,10 @@
 
   function updateReloadStopBtn() {
     const b = $('sd-noreload');
-    if (b) {
-      b.textContent = `Reload Stop: ${cfg.disableLoopOnReload ? 'ON' : 'OFF'}`;
-      b.style.background = cfg.disableLoopOnReload ? '#d97706' : '#1e293b';
-      b.style.color = cfg.disableLoopOnReload ? '#ffffff' : '#fbbf24';
-    }
-    const mb = $('sd-minact');
-    if (mb) {
-      mb.textContent = `Min Run: ${cfg.minActiveEnabled ? 'ON' : 'OFF'}`;
-      mb.style.background = cfg.minActiveEnabled ? '#059669' : '#1e293b';
-      mb.style.color = cfg.minActiveEnabled ? '#ffffff' : '#34d399';
-    }
+    if (!b) return;
+    b.textContent = `Reload Stop: ${cfg.disableLoopOnReload ? 'ON' : 'OFF'}`;
+    b.style.background = cfg.disableLoopOnReload ? '#d97706' : '#1e293b';
+    b.style.color = cfg.disableLoopOnReload ? '#ffffff' : '#fbbf24';
   }
 
   function applyHostConfig(hc) {
@@ -551,8 +594,8 @@
     if (hc.reload_at_step !== undefined) { cfg.reloadAtStep = Math.max(0, parseInt(hc.reload_at_step, 10) || 0); $('sd-rel').value = String(cfg.reloadAtStep); }
     if (hc.reload_wait_seconds !== undefined) { cfg.reloadWaitSec = Math.max(0, parseFloat(hc.reload_wait_seconds) || 0); $('sd-rwait').value = String(cfg.reloadWaitSec); }
     if (hc.disable_loop_on_reload !== undefined) { cfg.disableLoopOnReload = Boolean(hc.disable_loop_on_reload); updateReloadStopBtn(); }
-    if (hc.min_active_enabled !== undefined) { cfg.minActiveEnabled = Boolean(hc.min_active_enabled); updateReloadStopBtn(); }
-    if (hc.min_active_devices !== undefined) { cfg.minActiveDevices = Math.max(1, parseInt(hc.min_active_devices, 10) || 2); $('sd-mincnt').value = String(cfg.minActiveDevices); }
+    if (hc.min_active_enabled !== undefined) { cfg.minActiveEnabled = Boolean(hc.min_active_enabled); }
+    if (hc.min_active_devices !== undefined) { cfg.minActiveDevices = Math.max(1, parseInt(hc.min_active_devices, 10) || 2); }
     if (hc.interval !== undefined) { cfg.interval = Math.max(0.4, parseFloat(hc.interval) || 2.0); $('sd-int').value = String(cfg.interval); }
     if (hc.profit_goal !== undefined) { cfg.profitGoal = String(hc.profit_goal); $('sd-goal').value = cfg.profitGoal; }
     if (hc.stop_loss !== undefined) { cfg.stopLoss = String(hc.stop_loss); $('sd-sl').value = cfg.stopLoss; }
@@ -576,6 +619,7 @@
       return false;
     }
     syncOnline = true;
+    latestSnap = snap;
     syncDevs = Number(snap.active_devices) || 0;
     const runDevs = Number(snap.running_devices) || 0;
     if (snap.deficit_cleared_seq !== undefined) {
@@ -583,6 +627,7 @@
     }
     $('sd-sync-st').textContent = cfg.minActiveEnabled ? `${runDevs}/${syncDevs}d` : `${syncDevs}d`;
     $('sd-sync-st').style.color = '#34d399';
+    if (trackerMode) renderTracker();
 
     const cfgSeq = Number(snap.config_seq) || 0;
     if (cfgSeq > (Number(sess.lastConfigSeq) || 0)) {
@@ -621,6 +666,8 @@
           currentStep: 1, tier: 1, waitingForB: false, tierLossAccum: 0, recoveryDeficit: 0,
           rounds: 0, wins: 0, losses: 0, resets: 0, curLossStreak: 0, longestLossStreak: 0,
           activeSeconds: 0, sessionProfit: 0, goalBaseline: 0, goalCompleted: false, lastGoalStr: '',
+          startBalance: findLiveBalanceStr() || '', liveBalance: findLiveBalanceStr() || '',
+          localProfit: 0, localGoalProfit: 0, localRounds: 0, localWins: 0, localLosses: 0,
           stepHits: {}, syncResetSeq: remSeq, waitingDeficitResume: false, reloadWatchdogActive: false,
         });
       }
@@ -749,6 +796,110 @@
     $('sd-hide').textContent = hidden ? 'Show' : 'Hide';
   };
 
+  function captureLocalBalances() {
+    const live = findLiveBalanceStr();
+    if (live) {
+      sess.liveBalance = live;
+      if (!sess.startBalance) sess.startBalance = live;
+    }
+    return {
+      live: String(live || sess.liveBalance || ''),
+      start: String(sess.startBalance || live || ''),
+    };
+  }
+
+  function renderTracker() {
+    if (!trackerMode) return;
+    const dec = resolveDecimals(cfg.basePrice, cfg.precision);
+    const goal = parseFloat(cfg.profitGoal) || 0;
+    const bInfo = captureLocalBalances();
+    const useSync = syncOnline && cfg.syncUrl && latestSnap && latestSnap.ok && Array.isArray(latestSnap.device_tracker);
+    const rows = useSync
+      ? latestSnap.device_tracker
+      : [{
+          device_id: deviceId,
+          is_host: false,
+          online: true,
+          running,
+          wait_def: Boolean(sess.waitingDeficitResume),
+          start_balance: bInfo.start,
+          balance: bInfo.live,
+          profit: String(sess.localProfit || 0),
+          goal_profit: String(sess.localGoalProfit || 0),
+          rounds: Number(sess.localRounds || 0),
+          wins: Number(sess.localWins || 0),
+          losses: Number(sess.localLosses || 0),
+        }];
+    const univP = useSync ? (parseFloat(latestSnap.universal_profit) || 0) : (Number(sess.localProfit) || 0);
+    const baseP = useSync ? (parseFloat(latestSnap.goal_baseline) || 0) : 0;
+    const prog = useSync ? (univP - baseP) : (Number(sess.localGoalProfit) || 0);
+    const pct = goal > 0 ? Math.max(0, Math.min(100, (prog / goal) * 100)) : 0;
+    const rem = goal > 0 ? Math.max(0, goal - prog) : 0;
+    const runCnt = rows.filter((r) => r.online && r.running).length;
+    $('sd-trk-summary').innerHTML =
+      `<span style="color:${prog >= 0 ? '#34d399' : '#f87171'};font-weight:700;">${useSync ? 'Univ' : 'Device'} Profit: ${formatNum(univP, dec)}</span> | Running: ${runCnt}/${rows.length}<br>` +
+      `Goal: ${goal > 0 ? `${formatNum(prog, dec)} / ${cfg.profitGoal} (${pct.toFixed(1)}%)` : 'Off'} | Rem: ${goal > 0 ? formatNum(rem, dec) : '-'}`;
+
+    const esc = (v) => String(v || '').replace(/[<>&"]/g, '');
+    $('sd-trk-list').innerHTML = rows.map((r) => {
+      const did = esc(r.device_id || 'dev') + (r.is_host ? ' [H]' : '');
+      let stLbl = 'STOP';
+      let stCol = '#f87171';
+      if (!r.online) { stLbl = 'OFF'; stCol = '#64748b'; }
+      else if (r.running) { stLbl = 'RUN'; stCol = '#34d399'; }
+      else if (r.wait_def) { stLbl = 'WAIT-D'; stCol = '#fb923c'; }
+      const sb = esc(r.start_balance || '-');
+      const lb = esc(r.balance || '-');
+      const dp = parseFloat(r.profit) || 0;
+      const gp = parseFloat(r.goal_profit) || 0;
+      const dpTxt = `${dp > 0 ? '+' : ''}${formatNum(dp, dec)}`;
+      const gpPct = goal > 0 ? ` (${((gp / goal) * 100).toFixed(1)}% goal)` : '';
+      return `<div style="background:#0f172a;border-left:3px solid ${stCol};border-radius:4px;padding:5px 6px;font-family:monospace;font-size:10px;line-height:1.35;">` +
+        `<div style="display:flex;justify-content:space-between;font-weight:700;"><span style="color:#e2e8f0;">${did}</span><span style="color:${stCol};">${stLbl}</span></div>` +
+        `<div style="color:#94a3b8;">Bal: ${sb} → <span style="color:#fbbf24;">${lb}</span> | R:${Number(r.rounds) || 0}(${Number(r.wins) || 0}/${Number(r.losses) || 0})</div>` +
+        `<div style="color:${dp >= 0 ? '#34d399' : '#f87171'};font-weight:700;">Device Earned: ${dpTxt}${gpPct}</div>` +
+        `</div>`;
+    }).join('') || '<div style="color:#64748b;">No device data yet.</div>';
+  }
+
+  async function refreshTrackerNow() {
+    const bInfo = captureLocalBalances();
+    if (!cfg.syncUrl) {
+      renderTracker();
+      return;
+    }
+    $('sd-trk-reload').textContent = '...';
+    try {
+      const tOut = cfg.syncUrl.startsWith('https://') ? 4500 : 2500;
+      const url = `${cfg.syncUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}&running=${running ? '1' : '0'}&wait_def=${sess.waitingDeficitResume ? '1' : '0'}&balance=${encodeURIComponent(bInfo.live)}&start_bal=${encodeURIComponent(bInfo.start)}`;
+      const snap = await gmJson(url, 'GET', null, tOut);
+      if (snap && snap.ok) applyUniversalSnapshot(snap, !running);
+      renderTracker();
+    } finally {
+      $('sd-trk-reload').textContent = '↻ Reload';
+    }
+  }
+
+  $('sd-trk').onclick = () => {
+    trackerMode = !trackerMode;
+    if (trackerMode && hidden) {
+      hidden = false;
+      $('sd-body').style.display = 'block';
+      $('sd-hide').textContent = 'Hide';
+    }
+    $('sd-main-view').style.display = trackerMode ? 'none' : 'block';
+    $('sd-trk-view').style.display = trackerMode ? 'block' : 'none';
+    $('sd-trk').textContent = trackerMode ? 'Overlay' : 'Tracker';
+    $('sd-trk').style.background = trackerMode ? '#059669' : '#0f766e';
+    if (trackerMode) {
+      renderTracker();
+      refreshTrackerNow();
+    } else {
+      render();
+    }
+  };
+  $('sd-trk-reload').onclick = () => { refreshTrackerNow(); };
+
   function syncInputs() {
     cfg.basePrice = $('sd-base').value.trim() || RESET_DEFAULTS.basePrice;
     cfg.gameMult = $('sd-gmult').value.trim() || RESET_DEFAULTS.gameMult;
@@ -760,7 +911,6 @@
     cfg.afterMult = $('sd-amult').value.trim() || RESET_DEFAULTS.afterMult;
     cfg.reloadAtStep = Math.max(0, parseInt($('sd-rel').value || '0', 10) || 0);
     cfg.reloadWaitSec = Math.max(0, Math.min(600, parseFloat($('sd-rwait').value || '10') || 0));
-    cfg.minActiveDevices = Math.max(1, Math.min(20, parseInt($('sd-mincnt').value || '2', 10) || 2));
     cfg.interval = Math.max(0.4, parseFloat($('sd-int').value || '2.0') || 2.0);
     cfg.profitGoal = $('sd-goal').value.trim() || '0';
     cfg.stopLoss = $('sd-sl').value.trim() || '0';
@@ -782,13 +932,7 @@
     saveState();
   };
 
-  $('sd-minact').onclick = () => {
-    cfg.minActiveEnabled = !cfg.minActiveEnabled;
-    updateReloadStopBtn();
-    saveState();
-  };
-
-  ['sd-base', 'sd-gmult', 'sd-mult', 'sd-steps', 'sd-tiers', 'sd-low', 'sd-swstep', 'sd-amult', 'sd-rel', 'sd-rwait', 'sd-mincnt', 'sd-int', 'sd-goal', 'sd-sl', 'sd-strat', 'sd-prec', 'sd-sync', 'sd-room'].forEach((id) => {
+  ['sd-base', 'sd-gmult', 'sd-mult', 'sd-steps', 'sd-tiers', 'sd-low', 'sd-swstep', 'sd-amult', 'sd-rel', 'sd-rwait', 'sd-int', 'sd-goal', 'sd-sl', 'sd-strat', 'sd-prec', 'sd-sync', 'sd-room'].forEach((id) => {
     $(id).addEventListener('change', syncInputs);
   });
 
@@ -886,6 +1030,7 @@
       prevEl.textContent = nextPrevText;
       prevEl.scrollTop = st;
     }
+    if (trackerMode) renderTracker();
   }
 
   $('sd-step1').onclick = () => {
@@ -904,35 +1049,16 @@
   $('sd-reset').onclick = () => {
     if (running || starting) return;
     reloadTimerToken += 1;
-    Object.assign(cfg, {
-      basePrice: RESET_DEFAULTS.basePrice,
-      gameMult: RESET_DEFAULTS.gameMult,
-      lossMult: RESET_DEFAULTS.lossMult,
-      maxSteps: RESET_DEFAULTS.maxSteps,
-      maxTiers: RESET_DEFAULTS.maxTiers,
-      lowBet: RESET_DEFAULTS.lowBet,
-      switchAfterStep: RESET_DEFAULTS.switchAfterStep,
-      afterMult: RESET_DEFAULTS.afterMult,
-      reloadAtStep: RESET_DEFAULTS.reloadAtStep,
-      reloadWaitSec: RESET_DEFAULTS.reloadWaitSec,
-      disableLoopOnReload: false,
-    });
-    $('sd-base').value = cfg.basePrice;
-    $('sd-gmult').value = cfg.gameMult;
-    $('sd-mult').value = cfg.lossMult;
-    $('sd-steps').value = String(cfg.maxSteps);
-    $('sd-tiers').value = String(cfg.maxTiers);
-    $('sd-low').value = cfg.lowBet;
-    $('sd-swstep').value = String(cfg.switchAfterStep);
-    $('sd-amult').value = cfg.afterMult;
-    $('sd-rel').value = String(cfg.reloadAtStep);
-    $('sd-rwait').value = String(cfg.reloadWaitSec);
-    updateReloadStopBtn();
+    syncInputs();
 
+    const resetBal = findLiveBalanceStr() || '';
     Object.assign(sess, {
       currentStep: 1, tier: 1, waitingForB: false, tierLossAccum: 0, recoveryDeficit: 0,
       rounds: 0, wins: 0, losses: 0, resets: 0, curLossStreak: 0, longestLossStreak: 0,
-      activeSeconds: 0, sessionProfit: 0, goalBaseline: 0, goalCompleted: false, lastGoalStr: '', stepHits: {},
+      activeSeconds: 0, sessionProfit: 0, goalBaseline: 0, goalCompleted: false, lastGoalStr: '',
+      startBalance: resetBal, liveBalance: resetBal,
+      localProfit: 0, localGoalProfit: 0, localRounds: 0, localWins: 0, localLosses: 0,
+      stepHits: {},
       autoResumeAfterReload: false, waitingDeficitResume: false, reloadWatchdogActive: false,
     });
     saveState();
@@ -940,7 +1066,7 @@
     if (cfg.syncUrl) {
       gmJson(`${cfg.syncUrl}/sync/reset`, 'POST', { room: cfg.syncRoom || 'default' });
     }
-    $('sd-status').textContent = 'Reset to defaults (0.00011250 | 4x | 10)';
+    $('sd-status').textContent = 'Stats reset (inputs kept)';
   };
 
   async function waitForPageReady(maxMs = 90000) {
@@ -1055,13 +1181,17 @@
         }
       } else {
         sess.rounds += 1;
+        sess.localRounds = (Number(sess.localRounds) || 0) + 1;
         sess.stepHits[played] = (sess.stepHits[played] || 0) + 1;
 
         if (after.isWin) {
           const winProfit = stake * Math.max(0, payout - 1);
           sess.wins += 1;
+          sess.localWins = (Number(sess.localWins) || 0) + 1;
           sess.curLossStreak = 0;
           sess.sessionProfit += winProfit;
+          sess.localProfit = cleanFloat((Number(sess.localProfit) || 0) + winProfit);
+          sess.localGoalProfit = cleanFloat((Number(sess.localGoalProfit) || 0) + winProfit);
           if (cfg.strategy === 'tiered_recovery' || cfg.strategy === 'wait_b_trigger') {
             if (sess.tier >= 2) {
               sess.recoveryDeficit = cleanFloat(Math.max(0, sess.recoveryDeficit - winProfit));
@@ -1083,9 +1213,12 @@
           else sess.currentStep = 1;
         } else {
           sess.losses += 1;
+          sess.localLosses = (Number(sess.localLosses) || 0) + 1;
           sess.curLossStreak += 1;
           sess.longestLossStreak = Math.max(sess.longestLossStreak, sess.curLossStreak);
           sess.sessionProfit -= stake;
+          sess.localProfit = cleanFloat((Number(sess.localProfit) || 0) - stake);
+          sess.localGoalProfit = cleanFloat((Number(sess.localGoalProfit) || 0) - stake);
           if (cfg.strategy === 'paroli') sess.currentStep = 1;
           else if (cfg.strategy === 'tiered_recovery' || cfg.strategy === 'wait_b_trigger') {
             if (sess.tier <= 1) {
@@ -1127,6 +1260,7 @@
       let eventStopReason = '';
       let eventClrSeq = Number(sess.lastDeficitClearedSeq) || 0;
       if (cfg.syncUrl && !isScoutRound) {
+        const bEv = captureLocalBalances();
         const snap = await gmJson(`${cfg.syncUrl}/sync/event`, 'POST', {
           room: cfg.syncRoom || 'default',
           device_id: deviceId,
@@ -1137,6 +1271,9 @@
           deficit_delta: String(deficitDelta),
           tier1_fail_loss: String(tier1FailLoss),
           hit_max_tier: hitMaxTierStop,
+          balance: bEv.live,
+          start_balance: bEv.start,
+          is_host: false,
           profit_goal: cfg.profitGoal || '0',
           stop_loss: cfg.stopLoss || '0',
           decimals: dec,
@@ -1207,9 +1344,10 @@
     reloadTimerToken += 1;
     syncInputs();
     try {
+      const bStart = captureLocalBalances();
       if (cfg.syncUrl) {
         await gmJson(`${cfg.syncUrl}/sync/prepare`, 'POST', { room: cfg.syncRoom || 'default', profit_goal: cfg.profitGoal || '0' });
-        const snap0 = await gmJson(`${cfg.syncUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}`, 'GET', null, 5000);
+        const snap0 = await gmJson(`${cfg.syncUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}&running=1&wait_def=0&balance=${encodeURIComponent(bStart.live)}&start_bal=${encodeURIComponent(bStart.start)}`, 'GET', null, 5000);
         applyUniversalSnapshot(snap0, true);
         if (snap0 && snap0.ok && snap0.stop_reason) {
           $('sd-status').textContent = String(snap0.stop_reason);
@@ -1220,6 +1358,12 @@
       if (sess.goalCompleted || (sess.lastGoalStr && cfg.profitGoal !== sess.lastGoalStr)) {
         sess.goalBaseline = sess.sessionProfit;
         sess.goalCompleted = false;
+        sess.localGoalProfit = 0;
+        const freshBal = findLiveBalanceStr();
+        if (freshBal) {
+          sess.startBalance = freshBal;
+          sess.liveBalance = freshBal;
+        }
       }
       sess.lastGoalStr = cfg.profitGoal;
       running = true;
@@ -1256,7 +1400,8 @@
     syncPollBusy = true;
     try {
       const tOut = cfg.syncUrl.startsWith('https://') ? 4000 : 2500;
-      const snap = await gmJson(`${cfg.syncUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}&running=${running ? '1' : '0'}&wait_def=${sess.waitingDeficitResume ? '1' : '0'}`, 'GET', null, tOut);
+      const bPoll = captureLocalBalances();
+      const snap = await gmJson(`${cfg.syncUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}&running=${running ? '1' : '0'}&wait_def=${sess.waitingDeficitResume ? '1' : '0'}&balance=${encodeURIComponent(bPoll.live)}&start_bal=${encodeURIComponent(bPoll.start)}`, 'GET', null, tOut);
       // While running, background poller checks stop_reason & device badge only; loop() mutates tier/step sequentially
       if (applyUniversalSnapshot(snap, !running)) render();
     } finally {
@@ -1271,7 +1416,8 @@
     }
     if (cfg.syncUrl) {
       const tOut = cfg.syncUrl.startsWith('https://') ? 4000 : 2500;
-      const snap = await gmJson(`${cfg.syncUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}&running=${running ? '1' : '0'}&wait_def=${sess.waitingDeficitResume ? '1' : '0'}`, 'GET', null, tOut);
+      const bPoll = captureLocalBalances();
+      const snap = await gmJson(`${cfg.syncUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}&running=${running ? '1' : '0'}&wait_def=${sess.waitingDeficitResume ? '1' : '0'}&balance=${encodeURIComponent(bPoll.live)}&start_bal=${encodeURIComponent(bPoll.start)}`, 'GET', null, tOut);
       if (snap && snap.ok && snap.stop_reason) {
         sess.reloadWatchdogActive = false;
         saveState();

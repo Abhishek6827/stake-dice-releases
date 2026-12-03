@@ -1,8 +1,8 @@
 {
-  "version": "2.9.0",
-  "script_version": "2.9.0",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v2.9.0/StakeDiceOverlay.exe",
+  "version": "3.0.0",
+  "script_version": "3.0.0",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v3.0.0/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "f67f55ce4163d71ca8e8164c03e3206694f2393eae87d3ab28f1550823379a58",
-  "notes": "v2.9.0: Min Run toggle + editable Min active device count with FIFO rotation (oldest deficit-stopped device wakes from Tier 1 Step 1 whenever active running devices drop below Min)."
+  "sha256": "2a9b1aa78d0ff1ac1939781dd3f2334a9c7584d0c03d0b76205adce841fe3923",
+  "notes": "v3.0.0: Header-switchable Device Tracker (Start/Live balance, running status, Reload button & independent per-device earnings), proportional Step Preview scaling (no dead space), de-congested left-column inputs, Host-only Min Run scoping, and input-preserving Reset Stats."
 }
