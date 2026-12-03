@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      2.5.0
+// @version      2.5.1
 // @description  Per-Device Multi-Tier + Universal LAN Deficit Sync, 1/4 Mini Collapse, Adjustable Reload Wait, Stop-on-Reload Toggle, Auto-Update.
 // @match        *://*/*casino/games/*dice*
 // @updateURL    https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js
@@ -16,7 +16,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '2.5.0';
+  const APP_VERSION = '2.5.1';
   const MANIFEST_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_version.json';
   const SCRIPT_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js';
   const STORAGE_KEY = 'stake_dice_hud_v2_state';
@@ -152,6 +152,7 @@
       goalCompleted: false,
       lastGoalStr: '',
       stepHits: {},
+      syncResetSeq: 0,
       autoResumeAfterReload: false,
     },
     saved.sess || {}
@@ -239,21 +240,22 @@
   root.id = 'stake-dice-hud-ios';
   root.style.cssText = [
     'position:fixed', 'right:10px', 'bottom:10px', 'z-index:2147483647',
-    'width:320px', 'max-width:95vw', 'background:#0b1220', 'color:#f8fafc',
+    'width:320px', 'max-width:95vw', 'display:flex', 'flex-direction:column',
+    'background:#0b1220', 'color:#f8fafc',
     'border:1px solid #10b981', 'border-radius:10px', 'font-family:system-ui,sans-serif',
     'font-size:11px', 'box-shadow:0 8px 24px rgba(0,0,0,0.65)', 'overflow:hidden',
   ].join(';');
 
   root.innerHTML = `
-    <div id="sd-hdr" style="display:flex;justify-content:space-between;align-items:center;background:#162238;padding:6px 10px;user-select:none;">
-      <span style="color:#34d399;font-weight:700;">Stake Dice HUD v2.5</span>
+    <div id="sd-hdr" style="display:flex;justify-content:space-between;align-items:center;background:#162238;padding:6px 10px;user-select:none;flex-shrink:0;">
+      <span style="color:#34d399;font-weight:700;">Stake Dice HUD v2.5.1</span>
       <div style="display:flex;gap:4px;">
         <button id="sd-col" style="background:#1e3a8a;color:#bfdbfe;border:0;border-radius:4px;padding:2px 7px;font-weight:700;">Collapse</button>
         <button id="sd-upd" style="background:#1e293b;color:#cbd5e1;border:0;border-radius:4px;padding:2px 7px;font-weight:700;">Update</button>
         <button id="sd-hide" style="background:#1e293b;color:#93c5fd;border:0;border-radius:4px;padding:2px 7px;font-weight:700;">Hide</button>
       </div>
     </div>
-    <div id="sd-body" style="padding:7px;overflow-y:auto;-webkit-overflow-scrolling:touch;">
+    <div id="sd-body" style="padding:7px;flex:1;min-height:0;box-sizing:border-box;overflow-y:auto;-webkit-overflow-scrolling:touch;">
       <div id="sd-config-wrap">
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;">
           <label>Base <input id="sd-base" value="${cfg.basePrice}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:3px;border-radius:4px;"></label>
@@ -304,12 +306,21 @@
 
   const $ = (id) => root.querySelector(`#${id}`);
   let running = false;
+  let starting = false;
+  let roundInFlight = false;
+  let syncPollBusy = false;
+  let reloadTimerToken = 0;
   let runStartedAt = null;
   let hidden = false;
   let needsGameMult = true;
   let syncOnline = false;
   let syncDevs = 0;
   let pendingUpdateUrl = '';
+
+  function cleanFloat(n) {
+    const r = Math.round((Number(n) || 0) * 1e10) / 1e10;
+    return Math.abs(r) <= 1e-10 ? 0 : r;
+  }
 
   function saveState() {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ cfg, sess, deviceId })); } catch {}
@@ -356,7 +367,7 @@
     return s;
   }
 
-  function applyUniversalSnapshot(snap) {
+  function applyUniversalSnapshot(snap, allowStateMutate = true) {
     if (!snap || !snap.ok) {
       syncOnline = false;
       $('sd-sync-st').textContent = cfg.syncUrl ? 'Err' : 'Off';
@@ -367,15 +378,29 @@
     syncDevs = Number(snap.active_devices) || 0;
     $('sd-sync-st').textContent = `${syncDevs}d`;
     $('sd-sync-st').style.color = '#34d399';
-    if (snap.universal_profit !== undefined) sess.sessionProfit = parseFloat(snap.universal_profit) || 0;
-    if (snap.universal_deficit !== undefined) sess.recoveryDeficit = Math.max(0, parseFloat(snap.universal_deficit) || 0);
-    if (snap.goal_baseline !== undefined) sess.goalBaseline = parseFloat(snap.goal_baseline) || 0;
-    if (snap.goal_completed !== undefined) sess.goalCompleted = Boolean(snap.goal_completed);
-    if (snap.last_goal_str !== undefined) sess.lastGoalStr = String(snap.last_goal_str || '');
-    if (sess.tier >= 2 && sess.recoveryDeficit <= 0) {
-      sess.tier = 1;
-      sess.currentStep = 1;
-      sess.tierLossAccum = 0;
+    if (allowStateMutate) {
+      const remSeq = Number(snap.reset_seq) || 0;
+      if (remSeq > (Number(sess.syncResetSeq) || 0)) {
+        Object.assign(sess, {
+          currentStep: 1, tier: 1, tierLossAccum: 0, recoveryDeficit: 0,
+          rounds: 0, wins: 0, losses: 0, resets: 0, curLossStreak: 0, longestLossStreak: 0,
+          activeSeconds: 0, sessionProfit: 0, goalBaseline: 0, goalCompleted: false, lastGoalStr: '',
+          stepHits: {}, syncResetSeq: remSeq,
+        });
+      }
+      if (snap.universal_profit !== undefined) sess.sessionProfit = parseFloat(snap.universal_profit) || 0;
+      if (snap.universal_deficit !== undefined) {
+        const defVal = cleanFloat(Math.max(0, parseFloat(snap.universal_deficit) || 0));
+        sess.recoveryDeficit = defVal;
+      }
+      if (snap.goal_baseline !== undefined) sess.goalBaseline = parseFloat(snap.goal_baseline) || 0;
+      if (snap.goal_completed !== undefined) sess.goalCompleted = Boolean(snap.goal_completed);
+      if (snap.last_goal_str !== undefined) sess.lastGoalStr = String(snap.last_goal_str || '');
+      if (sess.tier >= 2 && sess.recoveryDeficit <= 0) {
+        sess.tier = 1;
+        sess.currentStep = 1;
+        sess.tierLossAccum = 0;
+      }
     }
     if (running && snap.stop_reason) {
       running = false;
@@ -423,13 +448,11 @@
     if (cfg.collapsed) {
       $('sd-config-wrap').style.display = 'none';
       root.style.maxHeight = '25vh';
-      $('sd-body').style.maxHeight = 'calc(25vh - 30px)';
       $('sd-prev').style.maxHeight = 'none';
       $('sd-col').textContent = 'Expand';
     } else {
       $('sd-config-wrap').style.display = 'block';
       root.style.maxHeight = '85vh';
-      $('sd-body').style.maxHeight = 'calc(85vh - 30px)';
       $('sd-prev').style.maxHeight = '95px';
       $('sd-col').textContent = 'Collapse';
     }
@@ -522,7 +545,8 @@
   };
 
   $('sd-reset').onclick = () => {
-    if (running) return;
+    if (running || starting) return;
+    reloadTimerToken += 1;
     Object.assign(cfg, {
       basePrice: RESET_DEFAULTS.basePrice,
       gameMult: RESET_DEFAULTS.gameMult,
@@ -606,7 +630,7 @@
         $('sd-status').textContent = 'Checking LAN Universal Deficit (5s)...';
         const snapPre = await gmJson(`${cfg.syncUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}`, 'GET', null, 5000);
         const oldT = sess.tier;
-        applyUniversalSnapshot(snapPre);
+        applyUniversalSnapshot(snapPre, true);
         if (!running) break;
         if (oldT >= 2 && sess.tier === 1) {
           render();
@@ -614,10 +638,12 @@
         }
       }
 
+      roundInFlight = true;
       const effTier = cfg.strategy === 'tiered_recovery' ? sess.tier : 1;
       const betStr = computeStepStr(cfg, sess.currentStep, effTier);
       setReactInput(input, betStr);
       await new Promise((r) => setTimeout(r, 70));
+      if (!running) { roundInFlight = false; break; }
 
       const before = getLatestPillInfo();
       btn.click();
@@ -632,8 +658,9 @@
           break;
         }
       }
-      if (!running) break;
+      if (!running) { roundInFlight = false; break; }
       if (!after) {
+        roundInFlight = false;
         noRollCount += 1;
         if (noRollCount >= 3) {
           running = false;
@@ -664,13 +691,13 @@
         sess.sessionProfit += winProfit;
         if (cfg.strategy === 'tiered_recovery') {
           if (sess.tier >= 2) {
-            sess.recoveryDeficit = Math.max(0, sess.recoveryDeficit - winProfit);
-            deficitDelta = -winProfit;
+            sess.recoveryDeficit = cleanFloat(Math.max(0, sess.recoveryDeficit - winProfit));
+            deficitDelta = cleanFloat(-winProfit);
             sess.currentStep = 1;
             if (sess.recoveryDeficit <= 0) { sess.tier = 1; sess.recoveryDeficit = 0; sess.tierLossAccum = 0; }
           } else {
             const netGain = Math.max(0, winProfit - sess.tierLossAccum);
-            deficitDelta = -netGain;
+            deficitDelta = cleanFloat(-netGain);
             sess.tier = 1;
             sess.tierLossAccum = 0;
             sess.currentStep = 1;
@@ -687,19 +714,19 @@
         if (cfg.strategy === 'paroli') sess.currentStep = 1;
         else if (cfg.strategy === 'tiered_recovery') {
           if (sess.tier <= 1) {
-            sess.tierLossAccum += stake;
+            sess.tierLossAccum = cleanFloat(sess.tierLossAccum + stake);
             if (played >= cfg.maxSteps) {
               tier1FailLoss = sess.tierLossAccum;
               deficitDelta = sess.tierLossAccum;
-              sess.recoveryDeficit += sess.tierLossAccum;
+              sess.recoveryDeficit = cleanFloat(sess.recoveryDeficit + sess.tierLossAccum);
               sess.tierLossAccum = 0;
               sess.currentStep = 1;
               if (sess.tier >= maxTiers) hitMaxTierStop = true;
               else sess.tier += 1;
             } else sess.currentStep = played + 1;
           } else {
-            sess.recoveryDeficit += stake;
-            deficitDelta = stake;
+            sess.recoveryDeficit = cleanFloat(sess.recoveryDeficit + stake);
+            deficitDelta = cleanFloat(stake);
             if (played >= cfg.maxSteps) {
               sess.currentStep = 1;
               if (sess.tier >= maxTiers) hitMaxTierStop = true;
@@ -716,6 +743,7 @@
         $('sd-status').textContent = `STOPPED: Max Tier ${sess.tier} Step ${cfg.maxSteps} hit!`;
       }
 
+      let syncHandledStop = false;
       if (cfg.syncUrl) {
         const snap = await gmJson(`${cfg.syncUrl}/sync/event`, 'POST', {
           room: cfg.syncRoom || 'default',
@@ -730,8 +758,9 @@
           stop_loss: cfg.stopLoss || '0',
           decimals: dec,
         });
-        applyUniversalSnapshot(snap);
-      } else if (!hitMaxTierStop) {
+        syncHandledStop = applyUniversalSnapshot(snap, true);
+      }
+      if (!hitMaxTierStop && (!cfg.syncUrl || !syncHandledStop)) {
         const goal = parseFloat(cfg.profitGoal) || 0;
         const sl = parseFloat(cfg.stopLoss) || 0;
         if (goal > 0 && sess.sessionProfit - sess.goalBaseline >= goal) {
@@ -743,6 +772,7 @@
           $('sd-status').textContent = 'STOP LOSS REACHED!';
         }
       }
+      roundInFlight = false;
       saveState();
       render();
       if (!running) break;
@@ -773,27 +803,40 @@
   }
 
   async function startLoop() {
+    if (running || starting) return;
+    starting = true;
+    reloadTimerToken += 1;
     syncInputs();
-    if (cfg.syncUrl) {
-      await gmJson(`${cfg.syncUrl}/sync/prepare`, 'POST', { room: cfg.syncRoom || 'default', profit_goal: cfg.profitGoal || '0' });
-      const snap0 = await gmJson(`${cfg.syncUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}`);
-      applyUniversalSnapshot(snap0);
+    try {
+      if (cfg.syncUrl) {
+        await gmJson(`${cfg.syncUrl}/sync/prepare`, 'POST', { room: cfg.syncRoom || 'default', profit_goal: cfg.profitGoal || '0' });
+        const snap0 = await gmJson(`${cfg.syncUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}`, 'GET', null, 5000);
+        applyUniversalSnapshot(snap0, true);
+        if (snap0 && snap0.ok && snap0.stop_reason) {
+          $('sd-status').textContent = String(snap0.stop_reason);
+          render();
+          return;
+        }
+      }
+      if (sess.goalCompleted || (sess.lastGoalStr && cfg.profitGoal !== sess.lastGoalStr)) {
+        sess.goalBaseline = sess.sessionProfit;
+        sess.goalCompleted = false;
+      }
+      sess.lastGoalStr = cfg.profitGoal;
+      running = true;
+      needsGameMult = true;
+      runStartedAt = Date.now();
+      $('sd-start').textContent = '⏹ STOP';
+      $('sd-start').style.background = '#dc2626';
+      $('sd-status').textContent = 'Running...';
+      loop();
+    } finally {
+      starting = false;
     }
-    if (sess.goalCompleted || (sess.lastGoalStr && cfg.profitGoal !== sess.lastGoalStr)) {
-      sess.goalBaseline = sess.sessionProfit;
-      sess.goalCompleted = false;
-    }
-    sess.lastGoalStr = cfg.profitGoal;
-    running = true;
-    needsGameMult = true;
-    runStartedAt = Date.now();
-    $('sd-start').textContent = '⏹ STOP';
-    $('sd-start').style.background = '#dc2626';
-    $('sd-status').textContent = 'Running...';
-    loop();
   }
 
   $('sd-start').onclick = () => {
+    reloadTimerToken += 1;
     if (running) {
       running = false;
       sess.autoResumeAfterReload = false;
@@ -806,9 +849,15 @@
 
   setInterval(() => { if (running) render(); }, 1000);
   setInterval(async () => {
-    if (!cfg.syncUrl) return;
-    const snap = await gmJson(`${cfg.syncUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}`);
-    if (applyUniversalSnapshot(snap)) render();
+    if (!cfg.syncUrl || syncPollBusy || roundInFlight || starting) return;
+    syncPollBusy = true;
+    try {
+      const snap = await gmJson(`${cfg.syncUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}`);
+      // While running, background poller checks stop_reason & device badge only; loop() mutates tier/step sequentially
+      if (applyUniversalSnapshot(snap, !running)) render();
+    } finally {
+      syncPollBusy = false;
+    }
   }, 1500);
   setTimeout(() => checkScriptUpdate(true), 1500);
   applyCollapseLayout();
@@ -817,14 +866,18 @@
   if (sess.autoResumeAfterReload) {
     sess.autoResumeAfterReload = false;
     saveState();
+    const myToken = ++reloadTimerToken;
     (async () => {
       const waitSec = Math.max(0, parseFloat(cfg.reloadWaitSec ?? 10) || 0);
       for (let left = Math.ceil(waitSec); left > 0; left--) {
+        if (myToken !== reloadTimerToken) return;
         $('sd-status').textContent = `Reload wait: ${left}s / ${Math.ceil(waitSec)}s...`;
         await new Promise((r) => setTimeout(r, 1000));
       }
+      if (myToken !== reloadTimerToken) return;
       $('sd-status').textContent = 'Page reloaded — checking Stake Bet button...';
       const ok = await waitForPageReady(90000);
+      if (myToken !== reloadTimerToken) return;
       if (ok) {
         startLoop();
       } else {
