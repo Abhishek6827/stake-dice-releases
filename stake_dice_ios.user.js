@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      2.7.5
+// @version      2.8.0
 // @description  Wait-B Trigger (0.1 -> Step), Host Config & Remote Start/Stop All Sync, Public HTTPS Tunnel + Auto-PC1 Discovery, Anti-Freeze Mobile UI.
 // @match        *://*/*casino/games/*dice*
 // @updateURL    https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js
@@ -20,7 +20,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '2.7.5';
+  const APP_VERSION = '2.8.0';
   const MANIFEST_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_version.json';
   const SCRIPT_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js';
   const DEFAULT_SYNC_URL = 'http://192.168.31.193:18765';
@@ -165,6 +165,10 @@
       lastConfigSeq: 0,
       lastCmdSeq: -1,
       autoResumeAfterReload: false,
+      waitingDeficitResume: false,
+      deficitWaitSeq: 0,
+      lastDeficitClearedSeq: 0,
+      reloadWatchdogActive: false,
     },
     saved.sess || {}
   );
@@ -308,7 +312,7 @@
 
   root.innerHTML = `
     <div id="sd-hdr" style="display:flex;justify-content:space-between;align-items:center;background:#162238;padding:6px 10px;user-select:none;flex-shrink:0;">
-      <span style="color:#34d399;font-weight:700;">Stake Dice HUD v2.7.5</span>
+      <span style="color:#34d399;font-weight:700;">Stake Dice HUD v2.8.0</span>
       <div style="display:flex;gap:4px;">
         <button id="sd-col" style="background:#1e3a8a;color:#bfdbfe;border:0;border-radius:4px;padding:2px 7px;font-weight:700;">Collapse</button>
         <button id="sd-upd" style="background:#1e293b;color:#cbd5e1;border:0;border-radius:4px;padding:2px 7px;font-weight:700;">Update</button>
@@ -557,6 +561,9 @@
     }
     syncOnline = true;
     syncDevs = Number(snap.active_devices) || 0;
+    if (snap.deficit_cleared_seq !== undefined) {
+      sess.lastDeficitClearedSeq = Number(snap.deficit_cleared_seq) || 0;
+    }
     $('sd-sync-st').textContent = `${syncDevs}d`;
     $('sd-sync-st').style.color = '#34d399';
 
@@ -572,17 +579,23 @@
       sess.lastCmdSeq = cmdSeq;
     } else if (cmdSeq > Number(sess.lastCmdSeq)) {
       sess.lastCmdSeq = cmdSeq;
-      saveState();
-      if (remCmd === 'STOP' && running) {
-        running = false;
+      if (remCmd === 'STOP') {
+        sess.waitingDeficitResume = false;
+        sess.reloadWatchdogActive = false;
         sess.autoResumeAfterReload = false;
+        if (running) running = false;
         $('sd-status').textContent = 'Stopped by Host Remote STOP';
         saveState();
-      } else if (remCmd === 'START' && !running && !starting) {
+        return true;
+      }
+      saveState();
+      if (remCmd === 'START' && !running && !starting) {
         startLoop();
+        return true;
       }
     }
 
+    let triggerDeficitResume = false;
     if (allowStateMutate) {
       const remSeq = Number(snap.reset_seq) || 0;
       if (remSeq > (Number(sess.syncResetSeq) || 0)) {
@@ -590,9 +603,10 @@
           currentStep: 1, tier: 1, waitingForB: false, tierLossAccum: 0, recoveryDeficit: 0,
           rounds: 0, wins: 0, losses: 0, resets: 0, curLossStreak: 0, longestLossStreak: 0,
           activeSeconds: 0, sessionProfit: 0, goalBaseline: 0, goalCompleted: false, lastGoalStr: '',
-          stepHits: {}, syncResetSeq: remSeq,
+          stepHits: {}, syncResetSeq: remSeq, waitingDeficitResume: false, reloadWatchdogActive: false,
         });
       }
+      const prevLocalDef = Number(sess.recoveryDeficit) || 0;
       if (snap.universal_profit !== undefined) sess.sessionProfit = parseFloat(snap.universal_profit) || 0;
       if (snap.universal_deficit !== undefined) {
         const defVal = cleanFloat(Math.max(0, parseFloat(snap.universal_deficit) || 0));
@@ -601,16 +615,43 @@
       if (snap.goal_baseline !== undefined) sess.goalBaseline = parseFloat(snap.goal_baseline) || 0;
       if (snap.goal_completed !== undefined) sess.goalCompleted = Boolean(snap.goal_completed);
       if (snap.last_goal_str !== undefined) sess.lastGoalStr = String(snap.last_goal_str || '');
-      if (sess.tier >= 2 && sess.recoveryDeficit <= 0) {
+      if ((sess.tier >= 2 || prevLocalDef > 0) && sess.recoveryDeficit <= 0) {
         sess.tier = 1;
         sess.currentStep = 1;
         sess.waitingForB = false;
         sess.tierLossAccum = 0;
       }
+      if (sess.waitingDeficitResume && !running) {
+        if (snap.stop_reason) {
+          sess.waitingDeficitResume = false;
+          saveState();
+        } else {
+          const uDef = parseFloat(snap.universal_deficit) || 0;
+          const clrSeq = Number(snap.deficit_cleared_seq) || 0;
+          if (uDef <= 0 || clrSeq > (Number(sess.deficitWaitSeq) || 0)) {
+            sess.waitingDeficitResume = false;
+            sess.reloadWatchdogActive = false;
+            sess.tier = 1;
+            sess.currentStep = 1;
+            sess.waitingForB = false;
+            sess.tierLossAccum = 0;
+            sess.recoveryDeficit = 0;
+            saveState();
+            triggerDeficitResume = true;
+          }
+        }
+      }
     }
     if (running && snap.stop_reason) {
       running = false;
+      sess.waitingDeficitResume = false;
+      sess.reloadWatchdogActive = false;
+      saveState();
       $('sd-status').textContent = String(snap.stop_reason);
+    }
+    if (triggerDeficitResume && !starting) {
+      $('sd-status').textContent = 'Universal Deficit = 0! Auto-resuming Tier 1 Step 1...';
+      setTimeout(() => startLoop(), 50);
     }
     return true;
   }
@@ -860,7 +901,7 @@
       currentStep: 1, tier: 1, waitingForB: false, tierLossAccum: 0, recoveryDeficit: 0,
       rounds: 0, wins: 0, losses: 0, resets: 0, curLossStreak: 0, longestLossStreak: 0,
       activeSeconds: 0, sessionProfit: 0, goalBaseline: 0, goalCompleted: false, lastGoalStr: '', stepHits: {},
-      autoResumeAfterReload: false,
+      autoResumeAfterReload: false, waitingDeficitResume: false, reloadWatchdogActive: false,
     });
     saveState();
     render();
@@ -895,7 +936,10 @@
         noRollCount += 1;
         if (noRollCount >= 3) {
           running = false;
-          $('sd-status').textContent = 'Stopped: Bet disabled / Out of balance';
+          sess.reloadWatchdogActive = !cfg.disableLoopOnReload && !sess.waitingDeficitResume;
+          $('sd-status').textContent = sess.reloadWatchdogActive
+            ? 'Bet disabled — Watchdog rechecking every 75s...'
+            : 'Stopped: Bet disabled / Out of balance';
           break;
         }
         $('sd-status').textContent = `Waiting Bet button (${noRollCount}/3)...`;
@@ -949,7 +993,10 @@
         noRollCount += 1;
         if (noRollCount >= 3) {
           running = false;
-          $('sd-status').textContent = 'Stopped: Out of balance / No roll';
+          sess.reloadWatchdogActive = !cfg.disableLoopOnReload && !sess.waitingDeficitResume;
+          $('sd-status').textContent = sess.reloadWatchdogActive
+            ? 'No roll / Stalled — Watchdog rechecking every 75s...'
+            : 'Stopped: Out of balance / No roll';
           break;
         }
         $('sd-status').textContent = `No roll detected (${noRollCount}/3) — retrying`;
@@ -1042,6 +1089,8 @@
       }
 
       let syncHandledStop = false;
+      let eventStopReason = '';
+      let eventClrSeq = Number(sess.lastDeficitClearedSeq) || 0;
       if (cfg.syncUrl && !isScoutRound) {
         const snap = await gmJson(`${cfg.syncUrl}/sync/event`, 'POST', {
           room: cfg.syncRoom || 'default',
@@ -1056,16 +1105,33 @@
           stop_loss: cfg.stopLoss || '0',
           decimals: dec,
         });
+        if (snap && snap.ok) {
+          eventClrSeq = Number(snap.deficit_cleared_seq) || 0;
+          eventStopReason = String(snap.stop_reason || '');
+        }
         syncHandledStop = applyUniversalSnapshot(snap, true);
+      }
+      if (hitMaxTierStop) {
+        sess.reloadWatchdogActive = false;
+        sess.autoResumeAfterReload = false;
+        if (cfg.syncUrl && !eventStopReason) {
+          sess.waitingDeficitResume = true;
+          sess.deficitWaitSeq = eventClrSeq;
+          $('sd-status').textContent = `STOPPED: Max Tier ${sess.tier} Step ${cfg.maxSteps} — Waiting Deficit = 0`;
+        }
       }
       if (!isScoutRound && !hitMaxTierStop && (!cfg.syncUrl || !syncHandledStop)) {
         const goal = parseFloat(cfg.profitGoal) || 0;
         const sl = parseFloat(cfg.stopLoss) || 0;
         if (goal > 0 && sess.sessionProfit - sess.goalBaseline >= goal) {
           sess.goalCompleted = true;
+          sess.waitingDeficitResume = false;
+          sess.reloadWatchdogActive = false;
           running = false;
           $('sd-status').textContent = 'PROFIT GOAL REACHED!';
         } else if (sl > 0 && -sess.sessionProfit >= sl) {
+          sess.waitingDeficitResume = false;
+          sess.reloadWatchdogActive = false;
           running = false;
           $('sd-status').textContent = 'STOP LOSS REACHED!';
         }
@@ -1122,6 +1188,8 @@
       }
       sess.lastGoalStr = cfg.profitGoal;
       running = true;
+      sess.waitingDeficitResume = false;
+      sess.reloadWatchdogActive = !cfg.disableLoopOnReload;
       needsGameMult = true;
       runStartedAt = Date.now();
       $('sd-start').textContent = '⏹ STOP';
@@ -1138,6 +1206,8 @@
     if (running) {
       running = false;
       sess.autoResumeAfterReload = false;
+      sess.waitingDeficitResume = false;
+      sess.reloadWatchdogActive = false;
       saveState();
       $('sd-status').textContent = 'Stopped';
       return;
@@ -1158,12 +1228,42 @@
       syncPollBusy = false;
     }
   }, 1500);
+
+  // Every 75s watchdog: recover reload failures / stalled loops (NEVER restarts deficit-stopped devices)
+  setInterval(async () => {
+    if (running || starting || roundInFlight || sess.waitingDeficitResume || !sess.reloadWatchdogActive || cfg.disableLoopOnReload) {
+      return;
+    }
+    if (cfg.syncUrl) {
+      const tOut = cfg.syncUrl.startsWith('https://') ? 4000 : 2500;
+      const snap = await gmJson(`${cfg.syncUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}`, 'GET', null, tOut);
+      if (snap && snap.ok && snap.stop_reason) {
+        sess.reloadWatchdogActive = false;
+        saveState();
+        return;
+      }
+    }
+    const btn = findBetButton();
+    const inp = findBetInput();
+    const mult = findMultiplierInput();
+    if (btn && !btn.disabled && inp && mult) {
+      $('sd-status').textContent = 'Watchdog recovered page — resuming Auto-Loop...';
+      startLoop();
+      return;
+    }
+    sess.autoResumeAfterReload = true;
+    saveState();
+    $('sd-status').textContent = 'Reload failed/stalled — Watchdog reloading page...';
+    location.reload();
+  }, 75000);
+
   setTimeout(() => checkScriptUpdate(true), 1500);
   applyCollapseLayout();
   render();
 
   if (sess.autoResumeAfterReload) {
     sess.autoResumeAfterReload = false;
+    sess.reloadWatchdogActive = !cfg.disableLoopOnReload && !sess.waitingDeficitResume;
     saveState();
     const myToken = ++reloadTimerToken;
     (async () => {
@@ -1177,10 +1277,14 @@
       $('sd-status').textContent = 'Page reloaded — checking Stake Bet button...';
       const ok = await waitForPageReady(90000);
       if (myToken !== reloadTimerToken) return;
-      if (ok) {
+      if (ok && !sess.waitingDeficitResume) {
         startLoop();
-      } else {
-        $('sd-status').textContent = 'Reload timeout (90s) — press START';
+      } else if (!sess.waitingDeficitResume) {
+        sess.reloadWatchdogActive = !cfg.disableLoopOnReload;
+        saveState();
+        $('sd-status').textContent = sess.reloadWatchdogActive
+          ? 'Reload timeout (90s) — Watchdog rechecking every 75s...'
+          : 'Reload timeout (90s) — press START';
       }
     })();
   }
