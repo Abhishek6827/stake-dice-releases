@@ -3,6 +3,6 @@
   "script_version": "2.7.5",
   "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v2.7.5/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "2b98d1ff7eace1ec9668489cb97a31527606a73adc6e01654153225e06bbee51",
-  "notes": "Unified v2.7.5: Fixes Desktop Horizontal stats clipping (balanced 52/48 grid, 1.0x font scale, dynamic wraplength) + Mobile pill-parent caching fix, loop try/catch safety, GPU compositing, and Wait-B scout loss feedback."
+  "sha256": "18a43915eb090faa7fffca766da652e05f749ea4474b787d40241d9204a01c4a",
+  "notes": "Unified v2.7.5: Fix mobile green-pill win detection (unsticks Wait-B 0.1 when pill text is wrapped in transparent inner div) & fix Desktop Horizontal stats text clipping with equal grid columns + dynamic word-wrap."
 }

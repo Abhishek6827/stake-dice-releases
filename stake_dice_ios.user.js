@@ -237,41 +237,61 @@
     return true;
   }
 
+  function getPillGreen(el) {
+    const candidates = [el, el.parentElement, el.parentElement && el.parentElement.parentElement];
+    if (el.querySelectorAll) {
+      candidates.push(...Array.from(el.querySelectorAll('button, div, span')).slice(0, 6));
+    }
+    for (const n of candidates) {
+      if (!n || n === document.body || root.contains(n)) continue;
+      const bg = getComputedStyle(n).backgroundColor || '';
+      const m = bg.match(/[\d.]+/g);
+      if (!m || m.length < 3) continue;
+      const r = Number(m[0]), g = Number(m[1]), b = Number(m[2]);
+      const a = m.length >= 4 ? Number(m[3]) : 1;
+      if (a > 0.2 && g >= 135 && g - r >= 55 && g - b >= 55) return { isWin: true, bg };
+    }
+    return { isWin: false, bg: getComputedStyle(el).backgroundColor || '' };
+  }
+
+  function extractPillsFromContainer(c) {
+    if (!c || !c.isConnected || root.contains(c)) return [];
+    let row = c;
+    if (row.children.length === 1 && row.children[0].children && row.children[0].children.length >= 2) {
+      row = row.children[0];
+    }
+    const items = Array.from(row.children).filter((ch) => /^\d{1,3}\.\d{2}$/.test((ch.textContent || '').trim()));
+    return items.length ? items : [];
+  }
+
   function getLatestPillInfo() {
-    let container =
-      (cachedPillsParent && cachedPillsParent.isConnected ? cachedPillsParent : null) ||
-      document.querySelector('[data-testid="past-bets"]') ||
-      document.querySelector('[class*="past-bets"], [class*="pastBets"]');
-    let pills = container ? Array.from(container.children) : [];
+    let pills = extractPillsFromContainer(cachedPillsParent);
+    if (!pills.length) {
+      const sel = document.querySelector('[data-testid="past-bets"]') || document.querySelector('[class*="past-bets"], [class*="pastBets"]');
+      pills = extractPillsFromContainer(sel);
+      if (pills.length >= 2 && pills[0].parentElement) cachedPillsParent = pills[0].parentElement;
+    }
     if (!pills.length) {
       const now = Date.now();
       if (now - lastFallbackPillScan < 140) return null;
       lastFallbackPillScan = now;
-      pills = Array.from(document.querySelectorAll('button, div')).filter((el) => {
-        if (root.contains(el) || el.children.length > 1) return false;
+      const rawMatches = Array.from(document.querySelectorAll('button, div')).filter((el) => {
+        if (root.contains(el) || el.children.length > 2) return false;
         const txt = (el.textContent || '').trim();
         if (!/^\d{1,3}\.\d{2}$/.test(txt)) return false;
         const r = el.getBoundingClientRect();
-        return r.width > 20 && r.width < 90 && r.height > 14 && r.height < 45 && r.top > 40 && r.top < 320;
+        return r.width > 20 && r.width < 95 && r.height > 14 && r.height < 48 && r.top > 40 && r.top < 340;
       });
+      // Keep outer pill element when nested <button><div>38.71</div></button> both match
+      pills = rawMatches.filter((el) => !rawMatches.some((other) => other !== el && other.contains(el)));
+      if (pills.length >= 2 && pills[0].parentElement && pills[0].parentElement.children.length >= 2) {
+        cachedPillsParent = pills[0].parentElement;
+      }
     }
     if (!pills.length) return null;
     pills.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
     const last = pills[pills.length - 1];
-    if (!cachedPillsParent && pills.length >= 2) {
-      const p1 = last.parentElement;
-      if (p1 && pills.every((el) => el.parentElement === p1)) cachedPillsParent = p1;
-      else if (p1 && p1.parentElement && pills.every((el) => el.parentElement && el.parentElement.parentElement === p1.parentElement)) {
-        cachedPillsParent = p1.parentElement;
-      }
-    }
-    const bg = getComputedStyle(last).backgroundColor || '';
-    const m = bg.match(/\d+/g);
-    let isWin = false;
-    if (m && m.length >= 3) {
-      const [r, g, b] = m.map(Number);
-      isWin = g >= 135 && g - r >= 55 && g - b >= 55;
-    }
+    const { isWin, bg } = getPillGreen(last);
     return { sig: `${pills.length}:${last.textContent.trim()}:${bg}`, isWin };
   }
 
@@ -281,7 +301,7 @@
   root.style.cssText = [
     'position:fixed', 'right:10px', 'bottom:10px', 'z-index:2147483647',
     'width:320px', 'max-width:95vw', 'display:flex', 'flex-direction:column',
-    'background:#0b1220', 'color:#f8fafc', 'touch-action:manipulation', 'transform:translateZ(0)',
+    'background:#0b1220', 'color:#f8fafc', 'touch-action:manipulation',
     'border:1px solid #10b981', 'border-radius:10px', 'font-family:system-ui,sans-serif',
     'font-size:11px', 'box-shadow:0 8px 24px rgba(0,0,0,0.65)', 'overflow:hidden',
   ].join(';');
@@ -867,8 +887,7 @@
 
   async function loop() {
     let noRollCount = 0;
-    try {
-      while (running) {
+    while (running) {
       const t0 = Date.now();
       const input = findBetInput();
       const btn = findBetButton();
@@ -954,8 +973,6 @@
         if (after.isWin) {
           sess.waitingForB = false;
           $('sd-status').textContent = `B (WIN) on ${betStr}! Firing Step ${sess.currentStep}...`;
-        } else {
-          $('sd-status').textContent = `WAIT-B (${betStr} lost) — queued Step ${sess.currentStep}...`;
         }
       } else {
         sess.rounds += 1;
@@ -1072,22 +1089,15 @@
 
       const waitMs = Math.max(100, cfg.interval * 1000 - (Date.now() - t0));
       await new Promise((r) => setTimeout(r, waitMs));
-      }
-    } catch (err) {
-      running = false;
-      $('sd-status').textContent = `Loop err: ${String(err && err.message ? err.message : err).slice(0, 40)}`;
-    } finally {
-      roundInFlight = false;
-      running = false;
-      if (runStartedAt) {
-        sess.activeSeconds += (Date.now() - runStartedAt) / 1000;
-        runStartedAt = null;
-      }
-      $('sd-start').textContent = '▶ START';
-      $('sd-start').style.background = '#059669';
-      saveState();
-      render();
     }
+    if (runStartedAt) {
+      sess.activeSeconds += (Date.now() - runStartedAt) / 1000;
+      runStartedAt = null;
+    }
+    $('sd-start').textContent = '▶ START';
+    $('sd-start').style.background = '#059669';
+    saveState();
+    render();
   }
 
   async function startLoop() {
