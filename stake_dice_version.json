@@ -1,8 +1,8 @@
 {
-  "version": "2.7.0",
-  "script_version": "2.7.0",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v2.7.0/StakeDiceOverlay.exe",
+  "version": "2.7.1",
+  "script_version": "2.7.1",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v2.7.1/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "6c62ecbf1cc74d84eaa2440ad44fdbdbf205177d7e687e18ab2c56c3823f359e",
-  "notes": "Wait-B Trigger now includes Multi-Tier + Deficit Recovery (Tiers input, Loss/Univ Deficit HUD, [Tier N] preview table, LAN sync & Max Tier auto-stop)."
+  "sha256": "3b987b590dfd20fd8340bb391488f41d87e651f84a9690f5d3276403fe55ca3e",
+  "notes": "One-tap PC1 auto-discovery: automatically finds Host's live trycloudflare.com Public HTTPS URL when LAN is blocked by VPN (zero manual copy-paste)."
 }

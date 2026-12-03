@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      2.7.0
-// @description  Wait-B Trigger (0.1 -> Step), Host Config & Remote Start/Stop All Sync, Public HTTPS Tunnel support, Clear Reload-Stop Button, 1/4 Collapse.
+// @version      2.7.1
+// @description  Wait-B Trigger (0.1 -> Step), Host Config & Remote Start/Stop All Sync, Public HTTPS Tunnel + Auto-PC1 Discovery, Clear Reload-Stop Button.
 // @match        *://*/*casino/games/*dice*
 // @updateURL    https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js
 // @downloadURL  https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js
@@ -10,6 +10,7 @@
 // @grant        GM_xmlhttpRequest
 // @connect      192.168.31.193
 // @connect      trycloudflare.com
+// @connect      ntfy.sh
 // @connect      *
 // ==/UserScript==
 
@@ -18,7 +19,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '2.7.0';
+  const APP_VERSION = '2.7.1';
   const MANIFEST_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_version.json';
   const SCRIPT_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js';
   const DEFAULT_SYNC_URL = 'http://192.168.31.193:8765';
@@ -257,7 +258,7 @@
 
   root.innerHTML = `
     <div id="sd-hdr" style="display:flex;justify-content:space-between;align-items:center;background:#162238;padding:6px 10px;user-select:none;flex-shrink:0;">
-      <span style="color:#34d399;font-weight:700;">Stake Dice HUD v2.7</span>
+      <span style="color:#34d399;font-weight:700;">Stake Dice HUD v2.7.1</span>
       <div style="display:flex;gap:4px;">
         <button id="sd-col" style="background:#1e3a8a;color:#bfdbfe;border:0;border-radius:4px;padding:2px 7px;font-weight:700;">Collapse</button>
         <button id="sd-upd" style="background:#1e293b;color:#cbd5e1;border:0;border-radius:4px;padding:2px 7px;font-weight:700;">Update</button>
@@ -339,39 +340,78 @@
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ cfg, sess, deviceId })); } catch {}
   }
 
-  function gmJson(url, method = 'GET', bodyObj = null, timeoutMs = 2500) {
+  const NTFY_BEACON_BASE = 'https://ntfy.sh';
+
+  function gmText(url, method = 'GET', bodyObj = null, timeoutMs = 2500, accept = 'application/json') {
     return new Promise((resolve) => {
       const gmReq = (typeof GM !== 'undefined' && GM.xmlHttpRequest) || (typeof GM_xmlhttpRequest !== 'undefined' && GM_xmlhttpRequest);
+      const headers = bodyObj ? { 'Content-Type': 'application/json', Accept: accept } : { Accept: accept };
+      const bodyStr = bodyObj ? JSON.stringify(bodyObj) : undefined;
       if (gmReq) {
         try {
           gmReq({
             method,
             url,
             timeout: timeoutMs,
-            headers: bodyObj ? { 'Content-Type': 'application/json', Accept: 'application/json' } : { Accept: 'application/json' },
-            data: bodyObj ? JSON.stringify(bodyObj) : undefined,
-            onload: (res) => {
-              try { resolve(JSON.parse(res.responseText || '{}')); }
-              catch { resolve({ ok: false, error: 'bad json' }); }
-            },
-            onerror: () => resolve({ ok: false, error: 'network error' }),
-            ontimeout: () => resolve({ ok: false, error: 'timeout' }),
+            headers,
+            data: bodyStr,
+            onload: (res) => resolve({ ok: true, text: res.responseText || '' }),
+            onerror: () => resolve({ ok: false, text: '', error: 'network error' }),
+            ontimeout: () => resolve({ ok: false, text: '', error: 'timeout' }),
           });
           return;
         } catch {}
       }
       const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
       const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
-      fetch(url, {
-        method,
-        headers: bodyObj ? { 'Content-Type': 'application/json', Accept: 'application/json' } : { Accept: 'application/json' },
-        body: bodyObj ? JSON.stringify(bodyObj) : undefined,
-        signal: ctrl ? ctrl.signal : undefined,
-      })
-        .then((r) => r.json())
-        .then((d) => { if (timer) clearTimeout(timer); resolve(d || { ok: false }); })
-        .catch(() => { if (timer) clearTimeout(timer); resolve({ ok: false, error: 'fetch failed' }); });
+      fetch(url, { method, headers, body: bodyStr, signal: ctrl ? ctrl.signal : undefined })
+        .then((r) => r.text())
+        .then((text) => { if (timer) clearTimeout(timer); resolve({ ok: true, text: text || '' }); })
+        .catch(() => { if (timer) clearTimeout(timer); resolve({ ok: false, text: '', error: 'fetch failed' }); });
     });
+  }
+
+  async function gmJson(url, method = 'GET', bodyObj = null, timeoutMs = 2500) {
+    const res = await gmText(url, method, bodyObj, timeoutMs, 'application/json');
+    if (!res.ok) return { ok: false, error: res.error || 'network error' };
+    try { return JSON.parse(res.text || '{}'); }
+    catch { return { ok: false, error: 'bad json' }; }
+  }
+
+  function discoveryTopic(room) {
+    const cleanRoom = String(room || '').trim() || 'default';
+    const raw = `sd-beacon-v1|${DEFAULT_SYNC_URL.replace(/\/+$/, '')}|${cleanRoom}`;
+    const bytes = new TextEncoder().encode(raw);
+    let h1 = 0x811c9dc5, h2 = 0x9e3779b9;
+    for (let i = 0; i < bytes.length; i++) {
+      h1 = Math.imul(h1 ^ bytes[i], 0x01000193) >>> 0;
+      h2 = Math.imul(h2 ^ (bytes[i] + 17), 0x01000193) >>> 0;
+    }
+    return `sddisc_${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+  }
+
+  function extractLatestPublicUrl(ndjsonText) {
+    const lines = String(ndjsonText || '').split(/\r?\n/);
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const s = lines[i].trim();
+      if (!s) continue;
+      let obj;
+      try { obj = JSON.parse(s); } catch { continue; }
+      if (!obj || typeof obj !== 'object') continue;
+      if (obj.event !== undefined && obj.event !== 'message') continue;
+      const msg = String(obj.message || '').trim();
+      if (!msg) continue;
+      if (msg.toUpperCase() === 'OFF') return '';
+      const m = msg.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i);
+      if (m) return m[0];
+    }
+    return '';
+  }
+
+  async function discoverPublicUrl(room) {
+    const topic = discoveryTopic(room);
+    const res = await gmText(`${NTFY_BEACON_BASE}/${topic}/json?poll=1&since=all`, 'GET', null, 4000, 'text/plain');
+    return res.ok ? extractLatestPublicUrl(res.text) : '';
   }
 
   function cleanSyncBase(raw) {
@@ -585,13 +625,28 @@
     cfg.syncUrl = DEFAULT_SYNC_URL;
     cfg.syncRoom = $('sd-room').value.trim() || 'default';
     saveState();
-    $('sd-status').textContent = `Connecting to ${DEFAULT_SYNC_URL}...`;
-    const snap = await gmJson(`${cfg.syncUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom)}&device_id=${encodeURIComponent(deviceId)}`, 'GET', null, 3000);
-    if (applyUniversalSnapshot(snap, !running)) {
+    $('sd-status').textContent = 'Connecting PC1 (LAN / Auto-Public)...';
+    const lanSnap = await gmJson(`${DEFAULT_SYNC_URL}/sync/state?room=${encodeURIComponent(cfg.syncRoom)}&device_id=${encodeURIComponent(deviceId)}`, 'GET', null, 1500);
+    if (applyUniversalSnapshot(lanSnap, !running)) {
       render();
-      $('sd-status').textContent = `Connected (${syncDevs}d)!`;
+      $('sd-status').textContent = `Connected PC1 LAN (${syncDevs}d)!`;
+      return;
+    }
+    $('sd-status').textContent = 'LAN blocked — finding PC1 Public URL...';
+    const pubUrl = await discoverPublicUrl(cfg.syncRoom);
+    if (!pubUrl) {
+      $('sd-status').textContent = 'No PC1 Public URL found — tap Host + Public on PC1';
+      return;
+    }
+    $('sd-sync').value = pubUrl;
+    cfg.syncUrl = pubUrl;
+    saveState();
+    const pubSnap = await gmJson(`${pubUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom)}&device_id=${encodeURIComponent(deviceId)}`, 'GET', null, 4500);
+    if (applyUniversalSnapshot(pubSnap, !running)) {
+      render();
+      $('sd-status').textContent = `Auto-connected Public HTTPS (${syncDevs}d)!`;
     } else {
-      $('sd-status').textContent = `Preset set — tap Host on PC1 (${DEFAULT_SYNC_URL})`;
+      $('sd-status').textContent = 'PC1 Public offline — tap Host + Public on PC1';
     }
   };
 
@@ -979,7 +1034,8 @@
     if (!cfg.syncUrl || syncPollBusy || roundInFlight || starting) return;
     syncPollBusy = true;
     try {
-      const snap = await gmJson(`${cfg.syncUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}`);
+      const tOut = cfg.syncUrl.startsWith('https://') ? 4000 : 2500;
+      const snap = await gmJson(`${cfg.syncUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}`, 'GET', null, tOut);
       // While running, background poller checks stop_reason & device badge only; loop() mutates tier/step sequentially
       if (applyUniversalSnapshot(snap, !running)) render();
     } finally {
