@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      2.5.1
+// @version      2.5.2
 // @description  Per-Device Multi-Tier + Universal LAN Deficit Sync, 1/4 Mini Collapse, Adjustable Reload Wait, Stop-on-Reload Toggle, Auto-Update.
 // @match        *://*/*casino/games/*dice*
 // @updateURL    https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js
@@ -16,9 +16,10 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '2.5.1';
+  const APP_VERSION = '2.5.2';
   const MANIFEST_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_version.json';
   const SCRIPT_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js';
+  const DEFAULT_SYNC_URL = 'http://192.168.31.193:8765';
   const STORAGE_KEY = 'stake_dice_hud_v2_state';
   const RESET_DEFAULTS = {
     basePrice: '0.00011250',
@@ -248,7 +249,7 @@
 
   root.innerHTML = `
     <div id="sd-hdr" style="display:flex;justify-content:space-between;align-items:center;background:#162238;padding:6px 10px;user-select:none;flex-shrink:0;">
-      <span style="color:#34d399;font-weight:700;">Stake Dice HUD v2.5.1</span>
+      <span style="color:#34d399;font-weight:700;">Stake Dice HUD v2.5.2</span>
       <div style="display:flex;gap:4px;">
         <button id="sd-col" style="background:#1e3a8a;color:#bfdbfe;border:0;border-radius:4px;padding:2px 7px;font-weight:700;">Collapse</button>
         <button id="sd-upd" style="background:#1e293b;color:#cbd5e1;border:0;border-radius:4px;padding:2px 7px;font-weight:700;">Update</button>
@@ -274,9 +275,10 @@
           </label>
         </div>
         <div style="display:flex;gap:4px;margin-top:4px;align-items:center;">
+          <button id="sd-sync-def" style="background:#0f766e;color:#ccfbf1;border:0;border-radius:4px;padding:3px 6px;font-weight:700;">PC1</button>
           <input id="sd-sync" placeholder="LAN Sync http://IP:8765" value="${cfg.syncUrl || ''}" style="flex:1;background:#1e293b;color:#67e8f9;border:0;padding:3px 4px;border-radius:4px;">
-          <input id="sd-room" placeholder="Room" value="${cfg.syncRoom || 'default'}" style="width:58px;background:#1e293b;color:#fbbf24;border:0;padding:3px 4px;border-radius:4px;">
-          <span id="sd-sync-st" style="color:#64748b;font-weight:700;min-width:34px;text-align:right;">Off</span>
+          <input id="sd-room" placeholder="Room" value="${cfg.syncRoom || 'default'}" style="width:54px;background:#1e293b;color:#fbbf24;border:0;padding:3px 4px;border-radius:4px;">
+          <span id="sd-sync-st" style="color:#64748b;font-weight:700;min-width:30px;text-align:right;">Off</span>
         </div>
         <div style="display:flex;gap:4px;margin-top:4px;align-items:center;">
           <select id="sd-strat" style="flex:1;background:#1e293b;color:#a7f3d0;border:0;padding:4px;border-radius:4px;">
@@ -498,6 +500,21 @@
   ['sd-base', 'sd-gmult', 'sd-mult', 'sd-steps', 'sd-tiers', 'sd-swstep', 'sd-amult', 'sd-rel', 'sd-rwait', 'sd-noreload', 'sd-int', 'sd-goal', 'sd-sl', 'sd-strat', 'sd-prec', 'sd-sync', 'sd-room'].forEach((id) => {
     $(id).addEventListener('change', syncInputs);
   });
+
+  $('sd-sync-def').onclick = async () => {
+    $('sd-sync').value = DEFAULT_SYNC_URL;
+    cfg.syncUrl = DEFAULT_SYNC_URL;
+    cfg.syncRoom = $('sd-room').value.trim() || 'default';
+    saveState();
+    $('sd-status').textContent = `Connecting to ${DEFAULT_SYNC_URL}...`;
+    const snap = await gmJson(`${cfg.syncUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom)}&device_id=${encodeURIComponent(deviceId)}`, 'GET', null, 3000);
+    if (applyUniversalSnapshot(snap, !running)) {
+      render();
+      $('sd-status').textContent = `Connected (${syncDevs}d)!`;
+    } else {
+      $('sd-status').textContent = `Preset set — tap Host on PC1 (${DEFAULT_SYNC_URL})`;
+    }
+  };
 
   function currentActiveSec() {
     return sess.activeSeconds + (running && runStartedAt ? (Date.now() - runStartedAt) / 1000 : 0);

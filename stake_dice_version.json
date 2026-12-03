@@ -1,8 +1,8 @@
 {
-  "version": "2.5.1",
-  "script_version": "2.5.1",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v2.5.1/StakeDiceOverlay.exe",
+  "version": "2.5.2",
+  "script_version": "2.5.2",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v2.5.2/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "36cc28433c7c950b01a5d617a0768f21cee42ee3b353dc0c03a0e395b4836031",
-  "notes": "Code review hardening: thread-safe DiceSession, phantom post-stop Bet guard, offline StopLoss fallback, INR decimals=0 fix, Horizontal height fix & JS float clamping."
+  "sha256": "d9342d75ba3465e00347ccd110ec413734ded2d7bac309f6ecc9fad388a0149c",
+  "notes": "Added 1-tap PC1 (http://192.168.31.193:8765) preset button in Desktop HUD and Mobile userscript."
 }
