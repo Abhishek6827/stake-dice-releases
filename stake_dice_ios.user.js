@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      2.6.0
+// @version      2.7.0
 // @description  Wait-B Trigger (0.1 -> Step), Host Config & Remote Start/Stop All Sync, Public HTTPS Tunnel support, Clear Reload-Stop Button, 1/4 Collapse.
 // @match        *://*/*casino/games/*dice*
 // @updateURL    https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js
@@ -18,7 +18,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '2.6.0';
+  const APP_VERSION = '2.7.0';
   const MANIFEST_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_version.json';
   const SCRIPT_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js';
   const DEFAULT_SYNC_URL = 'http://192.168.31.193:8765';
@@ -91,7 +91,7 @@
       return effBase * Math.pow(mult, step - 1);
     }
 
-    if (cfg.strategy === 'tiered_recovery') {
+    if (cfg.strategy === 'tiered_recovery' || cfg.strategy === 'wait_b_trigger') {
       const t = Math.max(1, tier | 0);
       if (t === 1 && step === 1) return baseClean;
       const effBase = base * Math.pow(mult, t - 1);
@@ -257,7 +257,7 @@
 
   root.innerHTML = `
     <div id="sd-hdr" style="display:flex;justify-content:space-between;align-items:center;background:#162238;padding:6px 10px;user-select:none;flex-shrink:0;">
-      <span style="color:#34d399;font-weight:700;">Stake Dice HUD v2.6</span>
+      <span style="color:#34d399;font-weight:700;">Stake Dice HUD v2.7</span>
       <div style="display:flex;gap:4px;">
         <button id="sd-col" style="background:#1e3a8a;color:#bfdbfe;border:0;border-radius:4px;padding:2px 7px;font-weight:700;">Collapse</button>
         <button id="sd-upd" style="background:#1e293b;color:#cbd5e1;border:0;border-radius:4px;padding:2px 7px;font-weight:700;">Update</button>
@@ -292,7 +292,7 @@
           <select id="sd-strat" style="flex:1;background:#1e293b;color:#a7f3d0;border:0;padding:4px;border-radius:4px;">
             ${Object.entries(STRATEGY_LABELS).map(([k, v]) => `<option value="${k}" ${cfg.strategy === k ? 'selected' : ''}>${v}</option>`).join('')}
           </select>
-          <label id="sd-tiers-wrap" style="display:${cfg.strategy === 'tiered_recovery' ? 'flex' : 'none'};align-items:center;gap:2px;color:#fb923c;font-weight:700;">
+          <label id="sd-tiers-wrap" style="display:${cfg.strategy === 'tiered_recovery' || cfg.strategy === 'wait_b_trigger' ? 'flex' : 'none'};align-items:center;gap:2px;color:#fb923c;font-weight:700;">
             Tiers <input id="sd-tiers" value="${cfg.maxTiers || 2}" style="width:32px;background:#1e293b;color:#fb923c;border:0;padding:3px;border-radius:4px;text-align:center;">
           </label>
           <label id="sd-low-wrap" style="display:${cfg.strategy === 'wait_b_trigger' ? 'flex' : 'none'};align-items:center;gap:2px;color:#34d399;font-weight:700;">
@@ -408,7 +408,7 @@
     if (hc.strategy !== undefined) {
       cfg.strategy = String(hc.strategy);
       $('sd-strat').value = cfg.strategy;
-      $('sd-tiers-wrap').style.display = cfg.strategy === 'tiered_recovery' ? 'flex' : 'none';
+      $('sd-tiers-wrap').style.display = (cfg.strategy === 'tiered_recovery' || cfg.strategy === 'wait_b_trigger') ? 'flex' : 'none';
       $('sd-low-wrap').style.display = cfg.strategy === 'wait_b_trigger' ? 'flex' : 'none';
     }
     saveState();
@@ -472,6 +472,7 @@
       if (sess.tier >= 2 && sess.recoveryDeficit <= 0) {
         sess.tier = 1;
         sess.currentStep = 1;
+        sess.waitingForB = false;
         sess.tierLossAccum = 0;
       }
     }
@@ -558,7 +559,7 @@
     cfg.profitGoal = $('sd-goal').value.trim() || '0';
     cfg.stopLoss = $('sd-sl').value.trim() || '0';
     cfg.strategy = $('sd-strat').value;
-    $('sd-tiers-wrap').style.display = cfg.strategy === 'tiered_recovery' ? 'flex' : 'none';
+    $('sd-tiers-wrap').style.display = (cfg.strategy === 'tiered_recovery' || cfg.strategy === 'wait_b_trigger') ? 'flex' : 'none';
     $('sd-low-wrap').style.display = cfg.strategy === 'wait_b_trigger' ? 'flex' : 'none';
     cfg.precision = $('sd-prec').value;
     cfg.syncUrl = cleanSyncBase($('sd-sync').value);
@@ -602,29 +603,30 @@
     if (cfg.strategy === 'wait_b_trigger' && sess.waitingForB) {
       return String(cfg.lowBet || '0.1').trim() || '0.1';
     }
-    const effTier = cfg.strategy === 'tiered_recovery' ? sess.tier : 1;
+    const effTier = (cfg.strategy === 'tiered_recovery' || cfg.strategy === 'wait_b_trigger') ? sess.tier : 1;
     return computeStepStr(cfg, sess.currentStep, effTier);
   }
 
   function render() {
     const dec = resolveDecimals(cfg.basePrice, cfg.precision);
-    const effTier = cfg.strategy === 'tiered_recovery' ? sess.tier : 1;
+    const isTiered = cfg.strategy === 'tiered_recovery' || cfg.strategy === 'wait_b_trigger';
+    const effTier = isTiered ? sess.tier : 1;
     const nextBet = getNextBetStr();
     const goal = parseFloat(cfg.profitGoal) || 0;
     const prog = sess.sessionProfit - sess.goalBaseline;
     const rem = goal > 0 ? Math.max(0, goal - prog) : 0;
     const maxT = Math.max(1, cfg.maxTiers || 2);
     let deficitLine = '';
-    if (cfg.strategy === 'tiered_recovery') {
-      deficitLine = `<br><span style="color:${sess.tier >= 2 ? '#fb923c' : '#94a3b8'};font-weight:700;">${sess.tier >= 2 ? `TIER ${sess.tier}/${maxT}${syncOnline ? ` [UNIV ${syncDevs}d]` : ''} Deficit: ${formatNum(sess.recoveryDeficit, dec)}` : `Tier 1/${maxT}${syncOnline ? ` [UNIV ${syncDevs}d]` : ''} Loss: ${formatNum(sess.tierLossAccum, dec)} (Univ: ${formatNum(sess.recoveryDeficit, dec)})`}</span>`;
-    } else if (cfg.strategy === 'wait_b_trigger') {
-      const qAmt = computeStepStr(cfg, sess.currentStep, 1);
-      deficitLine = sess.waitingForB
-        ? `<br><span style="color:#34d399;font-weight:700;">WAIT-B: Rolling ${cfg.lowBet || '0.1'} (excl. W/L) → Step ${sess.currentStep} (${qAmt})</span>`
-        : `<br><span style="color:#67e8f9;font-weight:700;">WAIT-B Active | Win→${cfg.basePrice} | Loss→${cfg.lowBet || '0.1'}</span>`;
+    if (isTiered) {
+      const qAmt = computeStepStr(cfg, sess.currentStep, effTier);
+      const wbTag = cfg.strategy === 'wait_b_trigger'
+        ? (sess.waitingForB ? ` | WAIT-B ${cfg.lowBet || '0.1'}→S${sess.currentStep}(${qAmt})` : ' | Wait-B')
+        : '';
+      const txtCol = (cfg.strategy === 'wait_b_trigger' && sess.waitingForB) ? '#34d399' : (sess.tier >= 2 ? '#fb923c' : '#94a3b8');
+      deficitLine = `<br><span style="color:${txtCol};font-weight:700;">${sess.tier >= 2 ? `TIER ${sess.tier}/${maxT}${syncOnline ? ` [UNIV ${syncDevs}d]` : ''} Deficit: ${formatNum(sess.recoveryDeficit, dec)}${wbTag}` : `Tier 1/${maxT}${syncOnline ? ` [UNIV ${syncDevs}d]` : ''} Loss: ${formatNum(sess.tierLossAccum, dec)} (Univ: ${formatNum(sess.recoveryDeficit, dec)})${wbTag}`}</span>`;
     }
     const pLabel = syncOnline ? `Univ(${syncDevs}d)` : 'Profit';
-    const tag = cfg.strategy === 'tiered_recovery' ? ` (T${sess.tier}/${maxT})` : (cfg.strategy === 'wait_b_trigger' && sess.waitingForB ? ' [WAIT-B]' : '');
+    const tag = isTiered ? ` (T${sess.tier}/${maxT}${cfg.strategy === 'wait_b_trigger' && sess.waitingForB ? ' WAIT-B' : ''})` : '';
     $('sd-stats').innerHTML =
       `Step: ${sess.currentStep}/${cfg.maxSteps}${tag} | Next: ${nextBet}<br>` +
       `R:${sess.rounds} W:${sess.wins} L:${sess.losses} | MaxLoss:${sess.longestLossStreak} (Cur:${sess.curLossStreak})<br>` +
@@ -810,11 +812,12 @@
           sess.wins += 1;
           sess.curLossStreak = 0;
           sess.sessionProfit += winProfit;
-          if (cfg.strategy === 'tiered_recovery') {
+          if (cfg.strategy === 'tiered_recovery' || cfg.strategy === 'wait_b_trigger') {
             if (sess.tier >= 2) {
               sess.recoveryDeficit = cleanFloat(Math.max(0, sess.recoveryDeficit - winProfit));
               deficitDelta = cleanFloat(-winProfit);
               sess.currentStep = 1;
+              sess.waitingForB = false;
               if (sess.recoveryDeficit <= 0) { sess.tier = 1; sess.recoveryDeficit = 0; sess.tierLossAccum = 0; }
             } else {
               const netGain = Math.max(0, winProfit - sess.tierLossAccum);
@@ -822,6 +825,7 @@
               sess.tier = 1;
               sess.tierLossAccum = 0;
               sess.currentStep = 1;
+              sess.waitingForB = false;
             }
           } else if (cfg.strategy === 'fibonacci') sess.currentStep = Math.max(1, played - 2);
           else if (cfg.strategy === 'dalembert') sess.currentStep = Math.max(1, played - 1);
@@ -833,7 +837,7 @@
           sess.longestLossStreak = Math.max(sess.longestLossStreak, sess.curLossStreak);
           sess.sessionProfit -= stake;
           if (cfg.strategy === 'paroli') sess.currentStep = 1;
-          else if (cfg.strategy === 'tiered_recovery') {
+          else if (cfg.strategy === 'tiered_recovery' || cfg.strategy === 'wait_b_trigger') {
             if (sess.tier <= 1) {
               sess.tierLossAccum = cleanFloat(sess.tierLossAccum + stake);
               if (played >= cfg.maxSteps) {
@@ -854,9 +858,9 @@
                 else sess.tier += 1;
               } else sess.currentStep = played + 1;
             }
+            if (cfg.strategy === 'wait_b_trigger' && !hitMaxTierStop) sess.waitingForB = true;
           } else {
             sess.currentStep = played >= cfg.maxSteps ? 1 : played + 1;
-            if (cfg.strategy === 'wait_b_trigger') sess.waitingForB = true;
           }
         }
       }

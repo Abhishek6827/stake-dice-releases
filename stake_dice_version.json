@@ -1,8 +1,8 @@
 {
-  "version": "2.6.0",
-  "script_version": "2.6.0",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v2.6.0/StakeDiceOverlay.exe",
+  "version": "2.7.0",
+  "script_version": "2.7.0",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v2.7.0/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "57c1e0cf0441e7af28c37e538a789dc02ea5ed9256963f4fbc9c4d0e3bd8b3db",
-  "notes": "Wait-B Trigger (0.1 -> Step), Host Config Sync + Remote Start/Stop All, Free Public HTTPS Tunnel (bypass Free ProtonVPN), Mobile Reload Stop button."
+  "sha256": "6c62ecbf1cc74d84eaa2440ad44fdbdbf205177d7e687e18ab2c56c3823f359e",
+  "notes": "Wait-B Trigger now includes Multi-Tier + Deficit Recovery (Tiers input, Loss/Univ Deficit HUD, [Tier N] preview table, LAN sync & Max Tier auto-stop)."
 }
