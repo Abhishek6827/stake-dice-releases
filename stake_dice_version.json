@@ -1,8 +1,8 @@
 {
-  "version": "2.8.0",
-  "script_version": "2.8.0",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v2.8.0/StakeDiceOverlay.exe",
+  "version": "2.9.0",
+  "script_version": "2.9.0",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v2.9.0/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "1bc7f286bb476dbf161c7e78291ad4097cd060fee42f73841955e79675df2a4e",
-  "notes": "v2.8.0: Auto-resume deficit-stopped devices when Universal Deficit hits 0 (via deficit_cleared_seq), Host continuous self-check even when Host hits deficit, and 75s Reload/Stall Watchdog that never restarts deficit-stopped devices."
+  "sha256": "f67f55ce4163d71ca8e8164c03e3206694f2393eae87d3ab28f1550823379a58",
+  "notes": "v2.9.0: Min Run toggle + editable Min active device count with FIFO rotation (oldest deficit-stopped device wakes from Tier 1 Step 1 whenever active running devices drop below Min)."
 }
