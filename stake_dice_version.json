@@ -1,8 +1,8 @@
 {
-  "version": "2.7.4",
-  "script_version": "2.7.4",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v2.7.4/StakeDiceOverlay.exe",
+  "version": "2.7.5",
+  "script_version": "2.7.5",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v2.7.5/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "44cfe272d896750799a89e02b29c4b55974543888c7c44782c261df7461ece6d",
-  "notes": "Unified v2.7.4: fixes Desktop horizontal-mode stats text clipping (dynamic wraplength) + mobile HUD anti-freeze DOM caching, focus guard & Android tunnel error telemetry."
+  "sha256": "2b98d1ff7eace1ec9668489cb97a31527606a73adc6e01654153225e06bbee51",
+  "notes": "Unified v2.7.5: Fixes Desktop Horizontal stats clipping (balanced 52/48 grid, 1.0x font scale, dynamic wraplength) + Mobile pill-parent caching fix, loop try/catch safety, GPU compositing, and Wait-B scout loss feedback."
 }

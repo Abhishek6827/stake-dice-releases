@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      2.7.4
+// @version      2.7.5
 // @description  Wait-B Trigger (0.1 -> Step), Host Config & Remote Start/Stop All Sync, Public HTTPS Tunnel + Auto-PC1 Discovery, Anti-Freeze Mobile UI.
 // @match        *://*/*casino/games/*dice*
 // @updateURL    https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js
@@ -20,7 +20,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '2.7.4';
+  const APP_VERSION = '2.7.5';
   const MANIFEST_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_version.json';
   const SCRIPT_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js';
   const DEFAULT_SYNC_URL = 'http://192.168.31.193:18765';
@@ -258,7 +258,13 @@
     if (!pills.length) return null;
     pills.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
     const last = pills[pills.length - 1];
-    if (!cachedPillsParent && last.parentElement) cachedPillsParent = last.parentElement;
+    if (!cachedPillsParent && pills.length >= 2) {
+      const p1 = last.parentElement;
+      if (p1 && pills.every((el) => el.parentElement === p1)) cachedPillsParent = p1;
+      else if (p1 && p1.parentElement && pills.every((el) => el.parentElement && el.parentElement.parentElement === p1.parentElement)) {
+        cachedPillsParent = p1.parentElement;
+      }
+    }
     const bg = getComputedStyle(last).backgroundColor || '';
     const m = bg.match(/\d+/g);
     let isWin = false;
@@ -275,14 +281,14 @@
   root.style.cssText = [
     'position:fixed', 'right:10px', 'bottom:10px', 'z-index:2147483647',
     'width:320px', 'max-width:95vw', 'display:flex', 'flex-direction:column',
-    'background:#0b1220', 'color:#f8fafc', 'touch-action:manipulation',
+    'background:#0b1220', 'color:#f8fafc', 'touch-action:manipulation', 'transform:translateZ(0)',
     'border:1px solid #10b981', 'border-radius:10px', 'font-family:system-ui,sans-serif',
     'font-size:11px', 'box-shadow:0 8px 24px rgba(0,0,0,0.65)', 'overflow:hidden',
   ].join(';');
 
   root.innerHTML = `
     <div id="sd-hdr" style="display:flex;justify-content:space-between;align-items:center;background:#162238;padding:6px 10px;user-select:none;flex-shrink:0;">
-      <span style="color:#34d399;font-weight:700;">Stake Dice HUD v2.7.4</span>
+      <span style="color:#34d399;font-weight:700;">Stake Dice HUD v2.7.5</span>
       <div style="display:flex;gap:4px;">
         <button id="sd-col" style="background:#1e3a8a;color:#bfdbfe;border:0;border-radius:4px;padding:2px 7px;font-weight:700;">Collapse</button>
         <button id="sd-upd" style="background:#1e293b;color:#cbd5e1;border:0;border-radius:4px;padding:2px 7px;font-weight:700;">Update</button>
@@ -861,7 +867,8 @@
 
   async function loop() {
     let noRollCount = 0;
-    while (running) {
+    try {
+      while (running) {
       const t0 = Date.now();
       const input = findBetInput();
       const btn = findBetButton();
@@ -947,6 +954,8 @@
         if (after.isWin) {
           sess.waitingForB = false;
           $('sd-status').textContent = `B (WIN) on ${betStr}! Firing Step ${sess.currentStep}...`;
+        } else {
+          $('sd-status').textContent = `WAIT-B (${betStr} lost) — queued Step ${sess.currentStep}...`;
         }
       } else {
         sess.rounds += 1;
@@ -1063,15 +1072,22 @@
 
       const waitMs = Math.max(100, cfg.interval * 1000 - (Date.now() - t0));
       await new Promise((r) => setTimeout(r, waitMs));
+      }
+    } catch (err) {
+      running = false;
+      $('sd-status').textContent = `Loop err: ${String(err && err.message ? err.message : err).slice(0, 40)}`;
+    } finally {
+      roundInFlight = false;
+      running = false;
+      if (runStartedAt) {
+        sess.activeSeconds += (Date.now() - runStartedAt) / 1000;
+        runStartedAt = null;
+      }
+      $('sd-start').textContent = '▶ START';
+      $('sd-start').style.background = '#059669';
+      saveState();
+      render();
     }
-    if (runStartedAt) {
-      sess.activeSeconds += (Date.now() - runStartedAt) / 1000;
-      runStartedAt = null;
-    }
-    $('sd-start').textContent = '▶ START';
-    $('sd-start').style.background = '#059669';
-    saveState();
-    render();
   }
 
   async function startLoop() {
