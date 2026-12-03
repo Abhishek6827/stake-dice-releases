@@ -1,8 +1,8 @@
 {
-  "version": "2.4.0",
-  "script_version": "2.4.0",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v2.4.0/StakeDiceOverlay.exe",
+  "version": "2.5.0",
+  "script_version": "2.5.0",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v2.5.0/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "7473014825f971309a8e71820377cc5b6739d153229069670f134d03b7643e85",
-  "notes": "Multi-device LAN Universal Profit & Tier-2 Loss Deficit Sync across PCs & phones + Userscript auto-update."
+  "sha256": "0e6ddbd6b408594f3cf4a29e8dd313274096a28cdb7009338a9a3820b4f00178",
+  "notes": "Per-device Multi-Tier + Max Tier Stop, 5s Pre-Bet Deficit Check, Right-Click Stop, Editable Reload Wait, Stop-on-Reload & Mobile 1/4 Collapse."
 }

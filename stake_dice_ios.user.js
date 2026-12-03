@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      2.4.0
-// @description  Multi-device LAN Sync (Universal Profit & Tier 2 Deficit), Auto-Update, Game Multiplier sync, 2-phase Loss Multiplier, Reload @ Step auto-resume, 5 Strategies.
+// @version      2.5.0
+// @description  Per-Device Multi-Tier + Universal LAN Deficit Sync, 1/4 Mini Collapse, Adjustable Reload Wait, Stop-on-Reload Toggle, Auto-Update.
 // @match        *://*/*casino/games/*dice*
 // @updateURL    https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js
 // @downloadURL  https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js
@@ -16,7 +16,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '2.4.0';
+  const APP_VERSION = '2.5.0';
   const MANIFEST_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_version.json';
   const SCRIPT_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js';
   const STORAGE_KEY = 'stake_dice_hud_v2_state';
@@ -25,15 +25,18 @@
     gameMult: '1.3944',
     lossMult: '4',
     maxSteps: 10,
+    maxTiers: 2,
     switchAfterStep: 0,
     afterMult: '2',
     reloadAtStep: 10,
+    reloadWaitSec: 10,
+    disableLoopOnReload: false,
     interval: 2.0,
   };
 
   const STRATEGY_LABELS = {
     multiplier: 'Multiplier (4x / Custom)',
-    tiered_recovery: 'Tiered Recovery (2-Tier)',
+    tiered_recovery: 'Tiered Recovery (Multi-Tier)',
     fibonacci: 'Fibonacci (Low Risk)',
     dalembert: "D'Alembert (+1 Base)",
     paroli: 'Paroli (Win-Streak)',
@@ -84,8 +87,9 @@
     }
 
     if (cfg.strategy === 'tiered_recovery') {
-      if (tier <= 1 && step === 1) return baseClean;
-      const effBase = tier <= 1 ? base : base * mult;
+      const t = Math.max(1, tier | 0);
+      if (t === 1 && step === 1) return baseClean;
+      const effBase = base * Math.pow(mult, t - 1);
       return formatNum(twoPhase(effBase), dec);
     }
     if (step === 1) return baseClean;
@@ -110,9 +114,13 @@
       gameMult: RESET_DEFAULTS.gameMult,
       lossMult: RESET_DEFAULTS.lossMult,
       maxSteps: RESET_DEFAULTS.maxSteps,
+      maxTiers: RESET_DEFAULTS.maxTiers,
       switchAfterStep: RESET_DEFAULTS.switchAfterStep,
       afterMult: RESET_DEFAULTS.afterMult,
       reloadAtStep: RESET_DEFAULTS.reloadAtStep,
+      reloadWaitSec: RESET_DEFAULTS.reloadWaitSec,
+      disableLoopOnReload: false,
+      collapsed: false,
       interval: RESET_DEFAULTS.interval,
       profitGoal: '0.00500000',
       stopLoss: '0',
@@ -238,41 +246,51 @@
 
   root.innerHTML = `
     <div id="sd-hdr" style="display:flex;justify-content:space-between;align-items:center;background:#162238;padding:6px 10px;user-select:none;">
-      <span style="color:#34d399;font-weight:700;">Stake Dice HUD v2.4</span>
+      <span style="color:#34d399;font-weight:700;">Stake Dice HUD v2.5</span>
       <div style="display:flex;gap:4px;">
+        <button id="sd-col" style="background:#1e3a8a;color:#bfdbfe;border:0;border-radius:4px;padding:2px 7px;font-weight:700;">Collapse</button>
         <button id="sd-upd" style="background:#1e293b;color:#cbd5e1;border:0;border-radius:4px;padding:2px 7px;font-weight:700;">Update</button>
         <button id="sd-hide" style="background:#1e293b;color:#93c5fd;border:0;border-radius:4px;padding:2px 7px;font-weight:700;">Hide</button>
       </div>
     </div>
-    <div id="sd-body" style="padding:7px;">
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;">
-        <label>Base <input id="sd-base" value="${cfg.basePrice}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:3px;border-radius:4px;"></label>
-        <label>Game Mult <input id="sd-gmult" value="${cfg.gameMult}" style="width:100%;background:#1e293b;color:#67e8f9;border:0;padding:3px;border-radius:4px;"></label>
-        <label>Loss Mult <input id="sd-mult" value="${cfg.lossMult}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:3px;border-radius:4px;"></label>
-        <label>Max Steps <input id="sd-steps" value="${cfg.maxSteps}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:3px;border-radius:4px;"></label>
-        <label>Switch @ Step <input id="sd-swstep" value="${cfg.switchAfterStep}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:3px;border-radius:4px;"></label>
-        <label>After Mult <input id="sd-amult" value="${cfg.afterMult}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:3px;border-radius:4px;"></label>
-        <label>Reload @ Step <input id="sd-rel" value="${cfg.reloadAtStep}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:3px;border-radius:4px;"></label>
-        <label>Interval(s) <input id="sd-int" value="${cfg.interval}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:3px;border-radius:4px;"></label>
-        <label>Goal <input id="sd-goal" value="${cfg.profitGoal}" style="width:100%;background:#1e293b;color:#fbbf24;border:0;padding:3px;border-radius:4px;"></label>
-        <label>StopLoss <input id="sd-sl" value="${cfg.stopLoss}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:3px;border-radius:4px;"></label>
-      </div>
-      <div style="display:flex;gap:4px;margin-top:4px;align-items:center;">
-        <input id="sd-sync" placeholder="LAN Sync http://IP:8765" value="${cfg.syncUrl || ''}" style="flex:1;background:#1e293b;color:#67e8f9;border:0;padding:3px 4px;border-radius:4px;">
-        <input id="sd-room" placeholder="Room" value="${cfg.syncRoom || 'default'}" style="width:58px;background:#1e293b;color:#fbbf24;border:0;padding:3px 4px;border-radius:4px;">
-        <span id="sd-sync-st" style="color:#64748b;font-weight:700;min-width:34px;text-align:right;">Off</span>
+    <div id="sd-body" style="padding:7px;overflow-y:auto;-webkit-overflow-scrolling:touch;">
+      <div id="sd-config-wrap">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;">
+          <label>Base <input id="sd-base" value="${cfg.basePrice}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:3px;border-radius:4px;"></label>
+          <label>Game Mult <input id="sd-gmult" value="${cfg.gameMult}" style="width:100%;background:#1e293b;color:#67e8f9;border:0;padding:3px;border-radius:4px;"></label>
+          <label>Loss Mult <input id="sd-mult" value="${cfg.lossMult}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:3px;border-radius:4px;"></label>
+          <label>Max Steps <input id="sd-steps" value="${cfg.maxSteps}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:3px;border-radius:4px;"></label>
+          <label>Switch @ Step <input id="sd-swstep" value="${cfg.switchAfterStep}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:3px;border-radius:4px;"></label>
+          <label>After Mult <input id="sd-amult" value="${cfg.afterMult}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:3px;border-radius:4px;"></label>
+          <label>Reload @ Step <input id="sd-rel" value="${cfg.reloadAtStep}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:3px;border-radius:4px;"></label>
+          <label>Reload Wait(s) <input id="sd-rwait" value="${cfg.reloadWaitSec ?? 10}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:3px;border-radius:4px;"></label>
+          <label>Interval(s) <input id="sd-int" value="${cfg.interval}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:3px;border-radius:4px;"></label>
+          <label>Goal <input id="sd-goal" value="${cfg.profitGoal}" style="width:100%;background:#1e293b;color:#fbbf24;border:0;padding:3px;border-radius:4px;"></label>
+          <label>StopLoss <input id="sd-sl" value="${cfg.stopLoss}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:3px;border-radius:4px;"></label>
+          <label style="display:flex;align-items:center;gap:4px;color:#fbbf24;font-weight:700;padding-top:12px;">
+            <input id="sd-noreload" type="checkbox" ${cfg.disableLoopOnReload ? 'checked' : ''}> Stop on Reload
+          </label>
+        </div>
+        <div style="display:flex;gap:4px;margin-top:4px;align-items:center;">
+          <input id="sd-sync" placeholder="LAN Sync http://IP:8765" value="${cfg.syncUrl || ''}" style="flex:1;background:#1e293b;color:#67e8f9;border:0;padding:3px 4px;border-radius:4px;">
+          <input id="sd-room" placeholder="Room" value="${cfg.syncRoom || 'default'}" style="width:58px;background:#1e293b;color:#fbbf24;border:0;padding:3px 4px;border-radius:4px;">
+          <span id="sd-sync-st" style="color:#64748b;font-weight:700;min-width:34px;text-align:right;">Off</span>
+        </div>
+        <div style="display:flex;gap:4px;margin-top:4px;align-items:center;">
+          <select id="sd-strat" style="flex:1;background:#1e293b;color:#a7f3d0;border:0;padding:4px;border-radius:4px;">
+            ${Object.entries(STRATEGY_LABELS).map(([k, v]) => `<option value="${k}" ${cfg.strategy === k ? 'selected' : ''}>${v}</option>`).join('')}
+          </select>
+          <label id="sd-tiers-wrap" style="display:${cfg.strategy === 'tiered_recovery' ? 'flex' : 'none'};align-items:center;gap:2px;color:#fb923c;font-weight:700;">
+            Tiers <input id="sd-tiers" value="${cfg.maxTiers || 2}" style="width:32px;background:#1e293b;color:#fb923c;border:0;padding:3px;border-radius:4px;text-align:center;">
+          </label>
+          <select id="sd-prec" style="background:#1e293b;color:#38bdf8;border:0;padding:4px;border-radius:4px;">
+            <option value="auto" ${cfg.precision === 'auto' ? 'selected' : ''}>auto</option>
+            <option value="crypto8" ${cfg.precision === 'crypto8' ? 'selected' : ''}>crypto8</option>
+            <option value="inr" ${cfg.precision === 'inr' ? 'selected' : ''}>inr</option>
+          </select>
+        </div>
       </div>
       <div style="display:flex;gap:4px;margin-top:4px;">
-        <select id="sd-strat" style="flex:1;background:#1e293b;color:#a7f3d0;border:0;padding:4px;border-radius:4px;">
-          ${Object.entries(STRATEGY_LABELS).map(([k, v]) => `<option value="${k}" ${cfg.strategy === k ? 'selected' : ''}>${v}</option>`).join('')}
-        </select>
-        <select id="sd-prec" style="background:#1e293b;color:#38bdf8;border:0;padding:4px;border-radius:4px;">
-          <option value="auto" ${cfg.precision === 'auto' ? 'selected' : ''}>auto</option>
-          <option value="crypto8" ${cfg.precision === 'crypto8' ? 'selected' : ''}>crypto8</option>
-          <option value="inr" ${cfg.precision === 'inr' ? 'selected' : ''}>inr</option>
-        </select>
-      </div>
-      <div style="display:flex;gap:4px;margin-top:6px;">
         <button id="sd-start" style="flex:1;background:#059669;color:#fff;border:0;padding:6px;border-radius:5px;font-weight:700;">▶ START</button>
         <button id="sd-step1" style="background:#1e3a8a;color:#bfdbfe;border:0;padding:6px 8px;border-radius:5px;font-weight:700;">Step→1</button>
         <button id="sd-reset" style="background:#334155;color:#fca5a5;border:0;padding:6px 8px;border-radius:5px;font-weight:700;">Reset</button>
@@ -349,17 +367,15 @@
     syncDevs = Number(snap.active_devices) || 0;
     $('sd-sync-st').textContent = `${syncDevs}d`;
     $('sd-sync-st').style.color = '#34d399';
-    const prevTier = sess.tier;
-    const newTier = Number(snap.tier) >= 2 ? 2 : 1;
     if (snap.universal_profit !== undefined) sess.sessionProfit = parseFloat(snap.universal_profit) || 0;
     if (snap.universal_deficit !== undefined) sess.recoveryDeficit = Math.max(0, parseFloat(snap.universal_deficit) || 0);
-    sess.tier = newTier;
     if (snap.goal_baseline !== undefined) sess.goalBaseline = parseFloat(snap.goal_baseline) || 0;
     if (snap.goal_completed !== undefined) sess.goalCompleted = Boolean(snap.goal_completed);
     if (snap.last_goal_str !== undefined) sess.lastGoalStr = String(snap.last_goal_str || '');
-    if (prevTier !== newTier) {
+    if (sess.tier >= 2 && sess.recoveryDeficit <= 0) {
+      sess.tier = 1;
       sess.currentStep = 1;
-      if (newTier === 1) sess.tierLossAccum = 0;
+      sess.tierLossAccum = 0;
     }
     if (running && snap.stop_reason) {
       running = false;
@@ -403,6 +419,28 @@
     checkScriptUpdate(false);
   };
 
+  function applyCollapseLayout() {
+    if (cfg.collapsed) {
+      $('sd-config-wrap').style.display = 'none';
+      root.style.maxHeight = '25vh';
+      $('sd-body').style.maxHeight = 'calc(25vh - 30px)';
+      $('sd-prev').style.maxHeight = 'none';
+      $('sd-col').textContent = 'Expand';
+    } else {
+      $('sd-config-wrap').style.display = 'block';
+      root.style.maxHeight = '85vh';
+      $('sd-body').style.maxHeight = 'calc(85vh - 30px)';
+      $('sd-prev').style.maxHeight = '95px';
+      $('sd-col').textContent = 'Collapse';
+    }
+  }
+
+  $('sd-col').onclick = () => {
+    cfg.collapsed = !cfg.collapsed;
+    saveState();
+    applyCollapseLayout();
+  };
+
   $('sd-hide').onclick = () => {
     hidden = !hidden;
     $('sd-body').style.display = hidden ? 'none' : 'block';
@@ -414,13 +452,17 @@
     cfg.gameMult = $('sd-gmult').value.trim() || RESET_DEFAULTS.gameMult;
     cfg.lossMult = $('sd-mult').value.trim() || RESET_DEFAULTS.lossMult;
     cfg.maxSteps = Math.max(1, parseInt($('sd-steps').value || String(RESET_DEFAULTS.maxSteps), 10) || RESET_DEFAULTS.maxSteps);
+    cfg.maxTiers = Math.max(1, Math.min(20, parseInt($('sd-tiers').value || String(RESET_DEFAULTS.maxTiers), 10) || RESET_DEFAULTS.maxTiers));
     cfg.switchAfterStep = Math.max(0, parseInt($('sd-swstep').value || '0', 10) || 0);
     cfg.afterMult = $('sd-amult').value.trim() || RESET_DEFAULTS.afterMult;
     cfg.reloadAtStep = Math.max(0, parseInt($('sd-rel').value || '0', 10) || 0);
+    cfg.reloadWaitSec = Math.max(0, Math.min(600, parseFloat($('sd-rwait').value || '10') || 0));
+    cfg.disableLoopOnReload = Boolean($('sd-noreload').checked);
     cfg.interval = Math.max(0.4, parseFloat($('sd-int').value || '2.0') || 2.0);
     cfg.profitGoal = $('sd-goal').value.trim() || '0';
     cfg.stopLoss = $('sd-sl').value.trim() || '0';
     cfg.strategy = $('sd-strat').value;
+    $('sd-tiers-wrap').style.display = cfg.strategy === 'tiered_recovery' ? 'flex' : 'none';
     cfg.precision = $('sd-prec').value;
     cfg.syncUrl = cleanSyncBase($('sd-sync').value);
     $('sd-sync').value = cfg.syncUrl;
@@ -430,7 +472,7 @@
     render();
   }
 
-  ['sd-base', 'sd-gmult', 'sd-mult', 'sd-steps', 'sd-swstep', 'sd-amult', 'sd-rel', 'sd-int', 'sd-goal', 'sd-sl', 'sd-strat', 'sd-prec', 'sd-sync', 'sd-room'].forEach((id) => {
+  ['sd-base', 'sd-gmult', 'sd-mult', 'sd-steps', 'sd-tiers', 'sd-swstep', 'sd-amult', 'sd-rel', 'sd-rwait', 'sd-noreload', 'sd-int', 'sd-goal', 'sd-sl', 'sd-strat', 'sd-prec', 'sd-sync', 'sd-room'].forEach((id) => {
     $(id).addEventListener('change', syncInputs);
   });
 
@@ -445,12 +487,13 @@
     const goal = parseFloat(cfg.profitGoal) || 0;
     const prog = sess.sessionProfit - sess.goalBaseline;
     const rem = goal > 0 ? Math.max(0, goal - prog) : 0;
+    const maxT = Math.max(1, cfg.maxTiers || 2);
     const deficitLine = cfg.strategy === 'tiered_recovery'
-      ? `<br><span style="color:${sess.tier >= 2 ? '#fb923c' : '#94a3b8'};font-weight:700;">${sess.tier >= 2 ? `TIER 2${syncOnline ? ` [UNIV ${syncDevs}d]` : ''} Deficit: ${formatNum(sess.recoveryDeficit, dec)}` : `Tier 1${syncOnline ? ` [UNIV ${syncDevs}d]` : ''} Loss: ${formatNum(sess.tierLossAccum, dec)}`}</span>`
+      ? `<br><span style="color:${sess.tier >= 2 ? '#fb923c' : '#94a3b8'};font-weight:700;">${sess.tier >= 2 ? `TIER ${sess.tier}/${maxT}${syncOnline ? ` [UNIV ${syncDevs}d]` : ''} Deficit: ${formatNum(sess.recoveryDeficit, dec)}` : `Tier 1/${maxT}${syncOnline ? ` [UNIV ${syncDevs}d]` : ''} Loss: ${formatNum(sess.tierLossAccum, dec)} (Univ: ${formatNum(sess.recoveryDeficit, dec)})`}</span>`
       : '';
     const pLabel = syncOnline ? `Univ(${syncDevs}d)` : 'Profit';
     $('sd-stats').innerHTML =
-      `Step: ${sess.currentStep}/${cfg.maxSteps}${cfg.strategy === 'tiered_recovery' ? ` (T${sess.tier})` : ''} | Next: ${nextBet}<br>` +
+      `Step: ${sess.currentStep}/${cfg.maxSteps}${cfg.strategy === 'tiered_recovery' ? ` (T${sess.tier}/${maxT})` : ''} | Next: ${nextBet}<br>` +
       `R:${sess.rounds} W:${sess.wins} L:${sess.losses} | MaxLoss:${sess.longestLossStreak} (Cur:${sess.curLossStreak})<br>` +
       `Active: ${formatDuration(currentActiveSec())} | ${pLabel}: ${sess.sessionProfit >= 0 ? '+' : ''}${formatNum(sess.sessionProfit, dec)}<br>` +
       `Goal Rem: ${goal > 0 ? formatNum(rem, dec) : 'Off'}${deficitLine}`;
@@ -485,17 +528,23 @@
       gameMult: RESET_DEFAULTS.gameMult,
       lossMult: RESET_DEFAULTS.lossMult,
       maxSteps: RESET_DEFAULTS.maxSteps,
+      maxTiers: RESET_DEFAULTS.maxTiers,
       switchAfterStep: RESET_DEFAULTS.switchAfterStep,
       afterMult: RESET_DEFAULTS.afterMult,
       reloadAtStep: RESET_DEFAULTS.reloadAtStep,
+      reloadWaitSec: RESET_DEFAULTS.reloadWaitSec,
+      disableLoopOnReload: false,
     });
     $('sd-base').value = cfg.basePrice;
     $('sd-gmult').value = cfg.gameMult;
     $('sd-mult').value = cfg.lossMult;
     $('sd-steps').value = String(cfg.maxSteps);
+    $('sd-tiers').value = String(cfg.maxTiers);
     $('sd-swstep').value = String(cfg.switchAfterStep);
     $('sd-amult').value = cfg.afterMult;
     $('sd-rel').value = String(cfg.reloadAtStep);
+    $('sd-rwait').value = String(cfg.reloadWaitSec);
+    $('sd-noreload').checked = false;
 
     Object.assign(sess, {
       currentStep: 1, tier: 1, tierLossAccum: 0, recoveryDeficit: 0,
@@ -553,6 +602,18 @@
         needsGameMult = false;
       }
 
+      if (sess.tier >= 2 && cfg.syncUrl) {
+        $('sd-status').textContent = 'Checking LAN Universal Deficit (5s)...';
+        const snapPre = await gmJson(`${cfg.syncUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}`, 'GET', null, 5000);
+        const oldT = sess.tier;
+        applyUniversalSnapshot(snapPre);
+        if (!running) break;
+        if (oldT >= 2 && sess.tier === 1) {
+          render();
+          $('sd-status').textContent = 'Loss covered on LAN! Back to Tier 1.';
+        }
+      }
+
       const effTier = cfg.strategy === 'tiered_recovery' ? sess.tier : 1;
       const betStr = computeStepStr(cfg, sess.currentStep, effTier);
       setReactInput(input, betStr);
@@ -589,7 +650,10 @@
       const stake = parseFloat(betStr) || 0;
       const payout = parseFloat(cfg.gameMult) || 1.3944;
       const dec = resolveDecimals(cfg.basePrice, cfg.precision);
+      const maxTiers = Math.max(1, parseInt(cfg.maxTiers || '2', 10) || 2);
       let tier1FailLoss = 0;
+      let deficitDelta = 0;
+      let hitMaxTierStop = false;
       sess.rounds += 1;
       sess.stepHits[played] = (sess.stepHits[played] || 0) + 1;
 
@@ -598,10 +662,19 @@
         sess.wins += 1;
         sess.curLossStreak = 0;
         sess.sessionProfit += winProfit;
-        if (cfg.strategy === 'tiered_recovery' && sess.tier >= 2) {
-          sess.recoveryDeficit -= winProfit;
-          sess.currentStep = 1;
-          if (sess.recoveryDeficit <= 0) { sess.tier = 1; sess.recoveryDeficit = 0; }
+        if (cfg.strategy === 'tiered_recovery') {
+          if (sess.tier >= 2) {
+            sess.recoveryDeficit = Math.max(0, sess.recoveryDeficit - winProfit);
+            deficitDelta = -winProfit;
+            sess.currentStep = 1;
+            if (sess.recoveryDeficit <= 0) { sess.tier = 1; sess.recoveryDeficit = 0; sess.tierLossAccum = 0; }
+          } else {
+            const netGain = Math.max(0, winProfit - sess.tierLossAccum);
+            deficitDelta = -netGain;
+            sess.tier = 1;
+            sess.tierLossAccum = 0;
+            sess.currentStep = 1;
+          }
         } else if (cfg.strategy === 'fibonacci') sess.currentStep = Math.max(1, played - 2);
         else if (cfg.strategy === 'dalembert') sess.currentStep = Math.max(1, played - 1);
         else if (cfg.strategy === 'paroli') sess.currentStep = played >= cfg.maxSteps ? 1 : played + 1;
@@ -617,15 +690,30 @@
             sess.tierLossAccum += stake;
             if (played >= cfg.maxSteps) {
               tier1FailLoss = sess.tierLossAccum;
-              sess.tier = 2; sess.currentStep = 1; sess.recoveryDeficit = sess.tierLossAccum; sess.tierLossAccum = 0;
+              deficitDelta = sess.tierLossAccum;
+              sess.recoveryDeficit += sess.tierLossAccum;
+              sess.tierLossAccum = 0;
+              sess.currentStep = 1;
+              if (sess.tier >= maxTiers) hitMaxTierStop = true;
+              else sess.tier += 1;
             } else sess.currentStep = played + 1;
           } else {
             sess.recoveryDeficit += stake;
-            sess.currentStep = played >= cfg.maxSteps ? 1 : played + 1;
+            deficitDelta = stake;
+            if (played >= cfg.maxSteps) {
+              sess.currentStep = 1;
+              if (sess.tier >= maxTiers) hitMaxTierStop = true;
+              else sess.tier += 1;
+            } else sess.currentStep = played + 1;
           }
         } else {
           sess.currentStep = played >= cfg.maxSteps ? 1 : played + 1;
         }
+      }
+
+      if (hitMaxTierStop) {
+        running = false;
+        $('sd-status').textContent = `STOPPED: Max Tier ${sess.tier} Step ${cfg.maxSteps} hit!`;
       }
 
       if (cfg.syncUrl) {
@@ -636,13 +724,14 @@
           stake: betStr,
           payout: cfg.gameMult || '1.3944',
           strategy: cfg.strategy,
+          deficit_delta: String(deficitDelta),
           tier1_fail_loss: String(tier1FailLoss),
           profit_goal: cfg.profitGoal || '0',
           stop_loss: cfg.stopLoss || '0',
           decimals: dec,
         });
         applyUniversalSnapshot(snap);
-      } else {
+      } else if (!hitMaxTierStop) {
         const goal = parseFloat(cfg.profitGoal) || 0;
         const sl = parseFloat(cfg.stopLoss) || 0;
         if (goal > 0 && sess.sessionProfit - sess.goalBaseline >= goal) {
@@ -663,7 +752,7 @@
           sess.activeSeconds += (Date.now() - runStartedAt) / 1000;
           runStartedAt = null;
         }
-        sess.autoResumeAfterReload = true;
+        sess.autoResumeAfterReload = !cfg.disableLoopOnReload;
         saveState();
         $('sd-status').textContent = `Step ${played} lost — reloading page...`;
         location.reload();
@@ -722,18 +811,25 @@
     if (applyUniversalSnapshot(snap)) render();
   }, 1500);
   setTimeout(() => checkScriptUpdate(true), 1500);
+  applyCollapseLayout();
   render();
 
   if (sess.autoResumeAfterReload) {
     sess.autoResumeAfterReload = false;
     saveState();
-    $('sd-status').textContent = 'Page reloaded — waiting for render...';
-    waitForPageReady(90000).then((ok) => {
+    (async () => {
+      const waitSec = Math.max(0, parseFloat(cfg.reloadWaitSec ?? 10) || 0);
+      for (let left = Math.ceil(waitSec); left > 0; left--) {
+        $('sd-status').textContent = `Reload wait: ${left}s / ${Math.ceil(waitSec)}s...`;
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+      $('sd-status').textContent = 'Page reloaded — checking Stake Bet button...';
+      const ok = await waitForPageReady(90000);
       if (ok) {
         startLoop();
       } else {
         $('sd-status').textContent = 'Reload timeout (90s) — press START';
       }
-    });
+    })();
   }
 })();
