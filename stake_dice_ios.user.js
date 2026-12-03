@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      2.7.3
-// @description  Wait-B Trigger (0.1 -> Step), Host Config & Remote Start/Stop All Sync, Public HTTPS Tunnel + Auto-PC1 Discovery, Clear Reload-Stop Button.
+// @version      2.7.4
+// @description  Wait-B Trigger (0.1 -> Step), Host Config & Remote Start/Stop All Sync, Public HTTPS Tunnel + Auto-PC1 Discovery, Anti-Freeze Mobile UI.
 // @match        *://*/*casino/games/*dice*
 // @updateURL    https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js
 // @downloadURL  https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js
@@ -10,6 +10,7 @@
 // @grant        GM_xmlhttpRequest
 // @connect      192.168.31.193
 // @connect      trycloudflare.com
+// @connect      *.trycloudflare.com
 // @connect      ntfy.sh
 // @connect      *
 // ==/UserScript==
@@ -19,7 +20,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '2.7.3';
+  const APP_VERSION = '2.7.4';
   const MANIFEST_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_version.json';
   const SCRIPT_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js';
   const DEFAULT_SYNC_URL = 'http://192.168.31.193:18765';
@@ -168,15 +169,22 @@
     saved.sess || {}
   );
 
-  // DOM helpers for Stake Dice
+  // DOM helpers for Stake Dice (cached refs prevent full-DOM reflow storms on mobile)
+  let cachedBetInput = null;
+  let cachedMultInput = null;
+  let cachedBetBtn = null;
+  let cachedPillsParent = null;
+  let lastFallbackPillScan = 0;
+
   function findInputByLabel(regex) {
     const labels = Array.from(document.querySelectorAll('label, span, div'));
     for (const el of labels) {
+      if (root.contains(el)) continue;
       if (el.children.length === 0 && regex.test((el.textContent || '').trim())) {
         let box = el.parentElement;
         for (let depth = 0; depth < 4 && box; depth++) {
           const inp = box.querySelector('input');
-          if (inp) return inp;
+          if (inp && !root.contains(inp)) return inp;
           box = box.parentElement;
         }
       }
@@ -185,47 +193,62 @@
   }
 
   function findBetInput() {
-    return (
+    if (cachedBetInput && cachedBetInput.isConnected) return cachedBetInput;
+    cachedBetInput =
       document.querySelector('input[data-testid="input-game-amount"]') ||
       findInputByLabel(/^\s*bet\s*amount\s*$/i) ||
-      findInputByLabel(/bet\s*amount/i)
-    );
+      findInputByLabel(/bet\s*amount/i);
+    return cachedBetInput;
   }
 
   function findMultiplierInput() {
-    return (
+    if (cachedMultInput && cachedMultInput.isConnected) return cachedMultInput;
+    cachedMultInput =
       document.querySelector('input[data-testid="multiplier-input"]') ||
-      findInputByLabel(/^\s*multiplier\s*$/i)
-    );
+      findInputByLabel(/^\s*multiplier\s*$/i);
+    return cachedMultInput;
   }
 
   function findBetButton() {
-    const byTestId = document.querySelector('button[data-testid="bet-button"]');
-    if (byTestId) return byTestId;
-    return Array.from(document.querySelectorAll('button')).find(
-      (b) => b.textContent && b.textContent.trim().toLowerCase() === 'bet'
-    );
+    if (cachedBetBtn && cachedBetBtn.isConnected) return cachedBetBtn;
+    cachedBetBtn =
+      document.querySelector('button[data-testid="bet-button"]') ||
+      Array.from(document.querySelectorAll('button')).find(
+        (b) => !root.contains(b) && b.textContent && b.textContent.trim().toLowerCase() === 'bet'
+      ) || null;
+    return cachedBetBtn;
   }
+
+  let lastHudInteractAt = 0;
 
   function setReactInput(input, valueStr) {
     if (!input) return false;
-    input.focus();
+    const hudBusy = root.contains(document.activeElement) || (Date.now() - lastHudInteractAt < 2500);
+    if (!hudBusy) {
+      try { input.focus({ preventScroll: true }); } catch {}
+    }
     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
     setter.call(input, valueStr);
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.dispatchEvent(new Event('change', { bubbles: true }));
-    input.blur();
+    if (!hudBusy) {
+      try { input.blur(); } catch {}
+    }
     return true;
   }
 
   function getLatestPillInfo() {
-    const container =
+    let container =
+      (cachedPillsParent && cachedPillsParent.isConnected ? cachedPillsParent : null) ||
       document.querySelector('[data-testid="past-bets"]') ||
       document.querySelector('[class*="past-bets"], [class*="pastBets"]');
     let pills = container ? Array.from(container.children) : [];
     if (!pills.length) {
+      const now = Date.now();
+      if (now - lastFallbackPillScan < 140) return null;
+      lastFallbackPillScan = now;
       pills = Array.from(document.querySelectorAll('button, div')).filter((el) => {
-        if (el.children.length > 1) return false;
+        if (root.contains(el) || el.children.length > 1) return false;
         const txt = (el.textContent || '').trim();
         if (!/^\d{1,3}\.\d{2}$/.test(txt)) return false;
         const r = el.getBoundingClientRect();
@@ -235,6 +258,7 @@
     if (!pills.length) return null;
     pills.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
     const last = pills[pills.length - 1];
+    if (!cachedPillsParent && last.parentElement) cachedPillsParent = last.parentElement;
     const bg = getComputedStyle(last).backgroundColor || '';
     const m = bg.match(/\d+/g);
     let isWin = false;
@@ -251,21 +275,21 @@
   root.style.cssText = [
     'position:fixed', 'right:10px', 'bottom:10px', 'z-index:2147483647',
     'width:320px', 'max-width:95vw', 'display:flex', 'flex-direction:column',
-    'background:#0b1220', 'color:#f8fafc',
+    'background:#0b1220', 'color:#f8fafc', 'touch-action:manipulation',
     'border:1px solid #10b981', 'border-radius:10px', 'font-family:system-ui,sans-serif',
     'font-size:11px', 'box-shadow:0 8px 24px rgba(0,0,0,0.65)', 'overflow:hidden',
   ].join(';');
 
   root.innerHTML = `
     <div id="sd-hdr" style="display:flex;justify-content:space-between;align-items:center;background:#162238;padding:6px 10px;user-select:none;flex-shrink:0;">
-      <span style="color:#34d399;font-weight:700;">Stake Dice HUD v2.7.3</span>
+      <span style="color:#34d399;font-weight:700;">Stake Dice HUD v2.7.4</span>
       <div style="display:flex;gap:4px;">
         <button id="sd-col" style="background:#1e3a8a;color:#bfdbfe;border:0;border-radius:4px;padding:2px 7px;font-weight:700;">Collapse</button>
         <button id="sd-upd" style="background:#1e293b;color:#cbd5e1;border:0;border-radius:4px;padding:2px 7px;font-weight:700;">Update</button>
         <button id="sd-hide" style="background:#1e293b;color:#93c5fd;border:0;border-radius:4px;padding:2px 7px;font-weight:700;">Hide</button>
       </div>
     </div>
-    <div id="sd-body" style="padding:7px;flex:1;min-height:0;box-sizing:border-box;overflow-y:auto;-webkit-overflow-scrolling:touch;">
+    <div id="sd-body" style="padding:7px;flex:1;min-height:0;box-sizing:border-box;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;-webkit-overflow-scrolling:touch;">
       <div id="sd-config-wrap">
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;">
           <label>Base <input id="sd-base" value="${cfg.basePrice}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:3px;border-radius:4px;"></label>
@@ -317,8 +341,13 @@
     </div>
   `;
   document.body.appendChild(root);
+  ['touchstart', 'pointerdown', 'mousedown', 'focusin'].forEach((ev) => {
+    root.addEventListener(ev, () => { lastHudInteractAt = Date.now(); }, { passive: true });
+  });
 
   const $ = (id) => root.querySelector(`#${id}`);
+  let lastStatsHtml = '';
+  let lastPrevText = '';
   let running = false;
   let starting = false;
   let roundInFlight = false;
@@ -379,7 +408,10 @@
               done({ ok: true, text: (res && res.responseText) || '' });
             }
           },
-          onerror: () => done({ ok: false, text: '', error: 'network error' }),
+          onerror: (err) => {
+            const msg = (err && (err.error || err.statusText || (err.status ? `http ${err.status}` : ''))) || 'net error';
+            done({ ok: false, text: '', error: String(msg).slice(0, 24) });
+          },
           ontimeout: () => done({ ok: false, text: '', error: 'timeout' }),
         });
       } catch {
@@ -392,11 +424,17 @@
     const gmReq = (typeof GM !== 'undefined' && GM.xmlHttpRequest) || (typeof GM_xmlhttpRequest !== 'undefined' && GM_xmlhttpRequest);
     const headers = bodyObj ? { 'Content-Type': 'application/json', Accept: accept } : { Accept: accept };
     const bodyStr = bodyObj ? JSON.stringify(bodyObj) : undefined;
+    let gmErr = '';
     if (gmReq) {
       const gmRes = await gmOnceText(gmReq, url, method, headers, bodyStr, timeoutMs);
       if (gmRes.ok || !String(url).startsWith('https://')) return gmRes;
+      gmErr = gmRes.error || 'gm err';
     }
-    return rawFetchText(url, method, headers, bodyStr, timeoutMs);
+    const fRes = await rawFetchText(url, method, headers, bodyStr, timeoutMs);
+    if (!fRes.ok && gmErr) {
+      return { ok: false, text: '', error: `${gmErr}/${fRes.error}` };
+    }
+    return fRes;
   }
 
   async function gmJson(url, method = 'GET', bodyObj = null, timeoutMs = 2500) {
@@ -567,7 +605,7 @@
     const remVer = String(info.script_version || info.version || '').trim();
     const dlUrl = String(info.script_url || SCRIPT_URL).trim();
     if (remVer && isNewerVer(remVer, APP_VERSION)) {
-      pendingUpdateUrl = dlUrl;
+      pendingUpdateUrl = `${dlUrl}${dlUrl.includes('?') ? '&' : '?'}t=${Date.now()}`;
       $('sd-upd').textContent = `Upd v${remVer}`;
       $('sd-upd').style.background = '#059669';
       $('sd-upd').style.color = '#fff';
@@ -595,11 +633,13 @@
     if (cfg.collapsed) {
       $('sd-config-wrap').style.display = 'none';
       root.style.maxHeight = '25vh';
+      root.style.maxHeight = '25dvh';
       $('sd-prev').style.maxHeight = 'none';
       $('sd-col').textContent = 'Expand';
     } else {
       $('sd-config-wrap').style.display = 'block';
-      root.style.maxHeight = '85vh';
+      root.style.maxHeight = '80vh';
+      root.style.maxHeight = '80dvh';
       $('sd-prev').style.maxHeight = '95px';
       $('sd-col').textContent = 'Collapse';
     }
@@ -674,16 +714,18 @@
     $('sd-sync').value = pubUrl;
     cfg.syncUrl = pubUrl;
     saveState();
-    let pubSnap = await gmJson(`${pubUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom)}&device_id=${encodeURIComponent(deviceId)}`, 'GET', null, 6500);
+    let pubSnap = await gmJson(`${pubUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom)}&device_id=${encodeURIComponent(deviceId)}`, 'GET', null, 4000);
     if (!pubSnap || !pubSnap.ok) {
-      await new Promise((r) => setTimeout(r, 800));
-      pubSnap = await gmJson(`${pubUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom)}&device_id=${encodeURIComponent(deviceId)}`, 'GET', null, 6500);
+      await new Promise((r) => setTimeout(r, 700));
+      pubSnap = await gmJson(`${pubUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom)}&device_id=${encodeURIComponent(deviceId)}`, 'GET', null, 4500);
     }
     if (applyUniversalSnapshot(pubSnap, !running)) {
       render();
       $('sd-status').textContent = `Auto-connected Public HTTPS (${syncDevs}d)!`;
     } else {
-      $('sd-status').textContent = 'PC1 Public offline — tap Host + Public on PC1';
+      const errDetail = pubSnap && pubSnap.error ? pubSnap.error : 'offline';
+      const shortHost = pubUrl.replace(/^https?:\/\//i, '').slice(0, 18);
+      $('sd-status').textContent = `Pub err (${errDetail}) @ ${shortHost}…`;
     }
   };
 
@@ -719,11 +761,15 @@
     }
     const pLabel = syncOnline ? `Univ(${syncDevs}d)` : 'Profit';
     const tag = isTiered ? ` (T${sess.tier}/${maxT}${cfg.strategy === 'wait_b_trigger' && sess.waitingForB ? ' WAIT-B' : ''})` : '';
-    $('sd-stats').innerHTML =
+    const nextStatsHtml =
       `Step: ${sess.currentStep}/${cfg.maxSteps}${tag} | Next: ${nextBet}<br>` +
       `R:${sess.rounds} W:${sess.wins} L:${sess.losses} | MaxLoss:${sess.longestLossStreak} (Cur:${sess.curLossStreak})<br>` +
       `Active: ${formatDuration(currentActiveSec())} | ${pLabel}: ${sess.sessionProfit >= 0 ? '+' : ''}${formatNum(sess.sessionProfit, dec)}<br>` +
       `Goal Rem: ${goal > 0 ? formatNum(rem, dec) : 'Off'}${deficitLine}`;
+    if (nextStatsHtml !== lastStatsHtml) {
+      lastStatsHtml = nextStatsHtml;
+      $('sd-stats').innerHTML = nextStatsHtml;
+    }
 
     const lines = ['Step  Bet         Hit%'];
     for (let i = 1; i <= cfg.maxSteps; i++) {
@@ -733,7 +779,14 @@
       const arrow = running && i === sess.currentStep ? ' ←' : '';
       lines.push(`${String(i).padEnd(5)} ${amt.padEnd(11)} ${pct}%(${cnt})${arrow}`);
     }
-    $('sd-prev').textContent = lines.join('\n');
+    const nextPrevText = lines.join('\n');
+    if (nextPrevText !== lastPrevText) {
+      lastPrevText = nextPrevText;
+      const prevEl = $('sd-prev');
+      const st = prevEl.scrollTop;
+      prevEl.textContent = nextPrevText;
+      prevEl.scrollTop = st;
+    }
   }
 
   $('sd-step1').onclick = () => {
@@ -857,7 +910,7 @@
       let after = null;
       const deadline = Date.now() + 4500;
       while (running && Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 60));
+        await new Promise((r) => setTimeout(r, 80));
         const cur = getLatestPillInfo();
         if (cur && (!before || cur.sig !== before.sig)) {
           after = cur;
