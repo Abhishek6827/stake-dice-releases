@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      2.7.1
+// @version      2.7.2
 // @description  Wait-B Trigger (0.1 -> Step), Host Config & Remote Start/Stop All Sync, Public HTTPS Tunnel + Auto-PC1 Discovery, Clear Reload-Stop Button.
 // @match        *://*/*casino/games/*dice*
 // @updateURL    https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js
@@ -19,7 +19,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '2.7.1';
+  const APP_VERSION = '2.7.2';
   const MANIFEST_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_version.json';
   const SCRIPT_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js';
   const DEFAULT_SYNC_URL = 'http://192.168.31.193:8765';
@@ -258,7 +258,7 @@
 
   root.innerHTML = `
     <div id="sd-hdr" style="display:flex;justify-content:space-between;align-items:center;background:#162238;padding:6px 10px;user-select:none;flex-shrink:0;">
-      <span style="color:#34d399;font-weight:700;">Stake Dice HUD v2.7.1</span>
+      <span style="color:#34d399;font-weight:700;">Stake Dice HUD v2.7.2</span>
       <div style="display:flex;gap:4px;">
         <button id="sd-col" style="background:#1e3a8a;color:#bfdbfe;border:0;border-radius:4px;padding:2px 7px;font-weight:700;">Collapse</button>
         <button id="sd-upd" style="background:#1e293b;color:#cbd5e1;border:0;border-radius:4px;padding:2px 7px;font-weight:700;">Update</button>
@@ -342,33 +342,61 @@
 
   const NTFY_BEACON_BASE = 'https://ntfy.sh';
 
-  function gmText(url, method = 'GET', bodyObj = null, timeoutMs = 2500, accept = 'application/json') {
+  function rawFetchText(url, method, headers, bodyStr, timeoutMs) {
     return new Promise((resolve) => {
-      const gmReq = (typeof GM !== 'undefined' && GM.xmlHttpRequest) || (typeof GM_xmlhttpRequest !== 'undefined' && GM_xmlhttpRequest);
-      const headers = bodyObj ? { 'Content-Type': 'application/json', Accept: accept } : { Accept: accept };
-      const bodyStr = bodyObj ? JSON.stringify(bodyObj) : undefined;
-      if (gmReq) {
-        try {
-          gmReq({
-            method,
-            url,
-            timeout: timeoutMs,
-            headers,
-            data: bodyStr,
-            onload: (res) => resolve({ ok: true, text: res.responseText || '' }),
-            onerror: () => resolve({ ok: false, text: '', error: 'network error' }),
-            ontimeout: () => resolve({ ok: false, text: '', error: 'timeout' }),
-          });
-          return;
-        } catch {}
-      }
       const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+      const timer = setTimeout(() => {
+        if (ctrl) ctrl.abort();
+        resolve({ ok: false, text: '', error: 'timeout' });
+      }, timeoutMs + 200);
       fetch(url, { method, headers, body: bodyStr, signal: ctrl ? ctrl.signal : undefined })
-        .then((r) => r.text())
-        .then((text) => { if (timer) clearTimeout(timer); resolve({ ok: true, text: text || '' }); })
-        .catch(() => { if (timer) clearTimeout(timer); resolve({ ok: false, text: '', error: 'fetch failed' }); });
+        .then(async (r) => {
+          clearTimeout(timer);
+          if (!r.ok) return resolve({ ok: false, text: '', error: `http ${r.status}` });
+          resolve({ ok: true, text: (await r.text()) || '' });
+        })
+        .catch(() => { clearTimeout(timer); resolve({ ok: false, text: '', error: 'fetch failed' }); });
     });
+  }
+
+  function gmOnceText(gmReq, url, method, headers, bodyStr, timeoutMs) {
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (val) => { if (!settled) { settled = true; clearTimeout(guard); resolve(val); } };
+      const guard = setTimeout(() => done({ ok: false, text: '', error: 'timeout' }), timeoutMs + 300);
+      try {
+        gmReq({
+          method,
+          url,
+          timeout: timeoutMs,
+          headers,
+          data: bodyStr,
+          onload: (res) => {
+            const st = Number(res && res.status) || 0;
+            if (st >= 400 || (st === 0 && !(res && res.responseText))) {
+              done({ ok: false, text: '', error: `http ${st}` });
+            } else {
+              done({ ok: true, text: (res && res.responseText) || '' });
+            }
+          },
+          onerror: () => done({ ok: false, text: '', error: 'network error' }),
+          ontimeout: () => done({ ok: false, text: '', error: 'timeout' }),
+        });
+      } catch {
+        done({ ok: false, text: '', error: 'gm exception' });
+      }
+    });
+  }
+
+  async function gmText(url, method = 'GET', bodyObj = null, timeoutMs = 2500, accept = 'application/json') {
+    const gmReq = (typeof GM !== 'undefined' && GM.xmlHttpRequest) || (typeof GM_xmlhttpRequest !== 'undefined' && GM_xmlhttpRequest);
+    const headers = bodyObj ? { 'Content-Type': 'application/json', Accept: accept } : { Accept: accept };
+    const bodyStr = bodyObj ? JSON.stringify(bodyObj) : undefined;
+    if (gmReq) {
+      const gmRes = await gmOnceText(gmReq, url, method, headers, bodyStr, timeoutMs);
+      if (gmRes.ok || !String(url).startsWith('https://')) return gmRes;
+    }
+    return rawFetchText(url, method, headers, bodyStr, timeoutMs);
   }
 
   async function gmJson(url, method = 'GET', bodyObj = null, timeoutMs = 2500) {
@@ -543,7 +571,12 @@
       $('sd-upd').textContent = `Upd v${remVer}`;
       $('sd-upd').style.background = '#059669';
       $('sd-upd').style.color = '#fff';
-      if (!silent) $('sd-status').textContent = `Update v${remVer} ready — tap Upd v${remVer} to install!`;
+      if (!silent) {
+        const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+        $('sd-status').textContent = isIOS
+          ? `v${remVer} ready — tap Upd then aA > Userscripts > Install`
+          : `Update v${remVer} ready — tap Upd v${remVer} to install!`;
+      }
     } else if (!silent) {
       $('sd-status').textContent = info.error ? `Update check failed` : `Up to date (v${APP_VERSION})`;
     }

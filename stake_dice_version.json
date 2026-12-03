@@ -1,8 +1,8 @@
 {
   "version": "2.7.1",
-  "script_version": "2.7.1",
+  "script_version": "2.7.2",
   "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v2.7.1/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
   "sha256": "3b987b590dfd20fd8340bb391488f41d87e651f84a9690f5d3276403fe55ca3e",
-  "notes": "One-tap PC1 auto-discovery: automatically finds Host's live trycloudflare.com Public HTTPS URL when LAN is blocked by VPN (zero manual copy-paste)."
+  "notes": "Hardened iOS Userscripts GM/fetch fallback & timeout guard for Auto-PC1 Public HTTPS discovery + clear iOS install hint."
 }
