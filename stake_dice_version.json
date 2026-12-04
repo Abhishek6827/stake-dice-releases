@@ -1,8 +1,8 @@
 {
   "version": "3.1.3",
-  "script_version": "3.1.3",
+  "script_version": "3.1.4",
   "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v3.1.3/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
   "sha256": "37f66336ecb4d7155e05dabc173bb4b093f657dff49383161325622241737c76",
-  "notes": "v3.1.3: Exact real balance delta in Tracker (EARNED = Live Bal - Start Bal, e.g. 1200 - 500 = +700) across Desktop and Mobile."
+  "notes": "v3.1.4 (Mobile): Cached findLiveBalanceStr() DOM element (eliminates per-poll querySelectorAll lag), instant Start/Stop button feedback with parallel 2s sync init, and restored 1500ms poll interval."
 }

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      3.1.3
+// @version      3.1.4
 // @description  Clean Mobile HUD (PC-only Connect button, Host-Only Manual Sync Bet, Header Device Tracker, Host-Only Min Run, LAN/HTTPS Auto-Sync).
 // @match        *://*/*casino/games/*dice*
 // @run-at       document-idle
@@ -21,7 +21,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '3.1.3';
+  const APP_VERSION = '3.1.4';
   const MANIFEST_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_version.json';
   const SCRIPT_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js';
   const DEFAULT_SYNC_URL = 'http://192.168.31.193:18765';
@@ -235,6 +235,10 @@
     return cachedBetBtn;
   }
 
+  let cachedBalanceEl = null;
+  let lastBalScanAt = 0;
+  let lastCachedBalStr = '';
+
   function findLiveBalanceStr() {
     const parseBalText = (txt) => {
       const cleaned = String(txt || '').replace(/\s+/g, ' ').trim();
@@ -244,6 +248,13 @@
       const val = parseFloat(numStr);
       return Number.isFinite(val) && val >= 0 ? numStr : '';
     };
+    if (cachedBalanceEl && cachedBalanceEl.isConnected && !root.contains(cachedBalanceEl)) {
+      const fast = parseBalText(cachedBalanceEl.textContent);
+      if (fast) { lastCachedBalStr = fast; return fast; }
+    }
+    const nowMs = Date.now();
+    if (nowMs - lastBalScanAt < 2500) return lastCachedBalStr;
+    lastBalScanAt = nowMs;
     const sels = [
       '[data-testid="balance-toggle"] span',
       '[data-testid="balance-toggle"]',
@@ -257,16 +268,16 @@
       for (const el of els) {
         if (root.contains(el)) continue;
         const parsed = parseBalText(el.textContent);
-        if (parsed) return parsed;
+        if (parsed) { cachedBalanceEl = el; lastCachedBalStr = parsed; return parsed; }
       }
     }
     const btns = document.querySelectorAll('header button, nav button, [data-testid="header"] button');
     for (const b of btns) {
       if (root.contains(b)) continue;
       const parsed = parseBalText(b.textContent);
-      if (parsed && parsed.includes('.')) return parsed;
+      if (parsed && parsed.includes('.')) { cachedBalanceEl = b; lastCachedBalStr = parsed; return parsed; }
     }
-    return '';
+    return lastCachedBalStr;
   }
 
   let lastHudInteractAt = 0;
@@ -358,7 +369,7 @@
 
   root.innerHTML = `
     <div id="sd-hdr" style="display:flex;justify-content:space-between;align-items:center;background:#162238;padding:6px 8px;user-select:none;flex-shrink:0;gap:4px;">
-      <span style="color:#34d399;font-weight:700;white-space:nowrap;">Stake HUD v3.1.3</span>
+      <span style="color:#34d399;font-weight:700;white-space:nowrap;">Stake HUD v3.1.4</span>
       <div style="display:flex;gap:3px;font-size:10px;">
         <button id="sd-trk" style="background:#0f766e;color:#ccfbf1;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Tracker</button>
         <button id="sd-col" style="background:#1e3a8a;color:#bfdbfe;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Collapse</button>
@@ -1367,13 +1378,20 @@
     starting = true;
     reloadTimerToken += 1;
     syncInputs();
+    $('sd-start').textContent = '⏹ STOP';
+    $('sd-start').style.background = '#dc2626';
+    $('sd-status').textContent = 'Starting...';
     try {
       const bStart = captureLocalBalances();
       if (cfg.syncUrl) {
-        await gmJson(`${cfg.syncUrl}/sync/prepare`, 'POST', { room: cfg.syncRoom || 'default', profit_goal: cfg.profitGoal || '0' });
-        const snap0 = await gmJson(`${cfg.syncUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}&running=1&wait_def=0&balance=${encodeURIComponent(bStart.live)}&start_bal=${encodeURIComponent(bStart.start)}`, 'GET', null, 5000);
+        const [, snap0] = await Promise.all([
+          gmJson(`${cfg.syncUrl}/sync/prepare`, 'POST', { room: cfg.syncRoom || 'default', profit_goal: cfg.profitGoal || '0' }, 2000),
+          gmJson(`${cfg.syncUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}&running=1&wait_def=0&balance=${encodeURIComponent(bStart.live)}&start_bal=${encodeURIComponent(bStart.start)}`, 'GET', null, 2000),
+        ]);
         applyUniversalSnapshot(snap0, true);
         if (snap0 && snap0.ok && snap0.stop_reason) {
+          $('sd-start').textContent = '▶ START';
+          $('sd-start').style.background = '#059669';
           $('sd-status').textContent = String(snap0.stop_reason);
           render();
           return;
@@ -1504,12 +1522,14 @@
       sess.autoResumeAfterReload = false;
       sess.waitingDeficitResume = false;
       sess.reloadWatchdogActive = false;
-      saveState();
+      $('sd-start').textContent = '▶ START';
+      $('sd-start').style.background = '#059669';
       $('sd-status').textContent = 'Stopped';
+      saveState();
       if (trackerMode) renderTracker();
       if (cfg.syncUrl) {
         const bStop = captureLocalBalances();
-        gmJson(`${cfg.syncUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}&running=0&wait_def=0&balance=${encodeURIComponent(bStop.live)}&start_bal=${encodeURIComponent(bStop.start)}`, 'GET', null, 2500);
+        gmJson(`${cfg.syncUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}&running=0&wait_def=0&balance=${encodeURIComponent(bStop.live)}&start_bal=${encodeURIComponent(bStop.start)}`, 'GET', null, 2000);
       }
       return;
     }
@@ -1529,7 +1549,7 @@
     } finally {
       syncPollBusy = false;
     }
-  }, 900);
+  }, 1500);
 
   // Every 75s watchdog: recover reload failures / stalled loops (NEVER restarts deficit-stopped devices)
   setInterval(async () => {
