@@ -1,8 +1,8 @@
 {
   "version": "3.1.5",
-  "script_version": "3.1.5",
+  "script_version": "3.1.6",
   "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v3.1.5/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
   "sha256": "7fcea24bda01462a17319f46e83ec28140298ed977fce84490de1b845e97ed42",
-  "notes": "v3.1.5: Shared Account Summary (Start -> Live Bal) in Tracker header + independent per-device Win/Loss delta per row, plus fast cached Mobile HUD."
+  "notes": "v3.1.6 (Mobile): Instant 0ms Start/loop (non-blocking sync prepare/state & Tier-1 event posts so bets fire at full speed), and fixed Tracker height/Collapse interaction."
 }

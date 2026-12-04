@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      3.1.5
+// @version      3.1.6
 // @description  Clean Mobile HUD (PC-only Connect button, Host-Only Manual Sync Bet, Header Device Tracker, Host-Only Min Run, LAN/HTTPS Auto-Sync).
 // @match        *://*/*casino/games/*dice*
 // @run-at       document-idle
@@ -21,7 +21,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '3.1.5';
+  const APP_VERSION = '3.1.6';
   const MANIFEST_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_version.json';
   const SCRIPT_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js';
   const DEFAULT_SYNC_URL = 'http://192.168.31.193:18765';
@@ -369,7 +369,7 @@
 
   root.innerHTML = `
     <div id="sd-hdr" style="display:flex;justify-content:space-between;align-items:center;background:#162238;padding:6px 8px;user-select:none;flex-shrink:0;gap:4px;">
-      <span style="color:#34d399;font-weight:700;white-space:nowrap;">Stake HUD v3.1.5</span>
+      <span style="color:#34d399;font-weight:700;white-space:nowrap;">Stake HUD v3.1.6</span>
       <div style="display:flex;gap:3px;font-size:10px;">
         <button id="sd-trk" style="background:#0f766e;color:#ccfbf1;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Tracker</button>
         <button id="sd-col" style="background:#1e3a8a;color:#bfdbfe;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Collapse</button>
@@ -795,6 +795,12 @@
   };
 
   function applyCollapseLayout() {
+    if (trackerMode) {
+      root.style.maxHeight = '80vh';
+      root.style.maxHeight = '80dvh';
+      $('sd-col').textContent = cfg.collapsed ? 'Expand' : 'Collapse';
+      return;
+    }
     if (cfg.collapsed) {
       $('sd-config-wrap').style.display = 'none';
       root.style.maxHeight = '25vh';
@@ -811,9 +817,19 @@
   }
 
   $('sd-col').onclick = () => {
-    cfg.collapsed = !cfg.collapsed;
+    if (trackerMode) {
+      trackerMode = false;
+      cfg.trackerMode = false;
+      $('sd-trk-view').style.display = 'none';
+      $('sd-main-view').style.display = 'block';
+      $('sd-trk').textContent = 'Tracker';
+      $('sd-trk').style.background = '#0f766e';
+    } else {
+      cfg.collapsed = !cfg.collapsed;
+    }
     saveState();
     applyCollapseLayout();
+    render();
   };
 
   $('sd-hide').onclick = () => {
@@ -930,6 +946,7 @@
     $('sd-trk-view').style.display = trackerMode ? 'block' : 'none';
     $('sd-trk').textContent = trackerMode ? 'Overlay' : 'Tracker';
     $('sd-trk').style.background = trackerMode ? '#059669' : '#0f766e';
+    applyCollapseLayout();
     if (trackerMode) {
       renderTracker();
       refreshTrackerNow();
@@ -1304,7 +1321,7 @@
       let eventClrSeq = Number(sess.lastDeficitClearedSeq) || 0;
       if (cfg.syncUrl && !isScoutRound) {
         const bEv = captureLocalBalances();
-        const snap = await gmJson(`${cfg.syncUrl}/sync/event`, 'POST', {
+        const evPayload = {
           room: cfg.syncRoom || 'default',
           device_id: deviceId,
           won: after.isWin,
@@ -1320,12 +1337,23 @@
           profit_goal: cfg.profitGoal || '0',
           stop_loss: cfg.stopLoss || '0',
           decimals: dec,
-        });
-        if (snap && snap.ok) {
-          eventClrSeq = Number(snap.deficit_cleared_seq) || 0;
-          eventStopReason = String(snap.stop_reason || '');
+        };
+        if (hitMaxTierStop || sess.tier >= 2) {
+          const snap = await gmJson(`${cfg.syncUrl}/sync/event`, 'POST', evPayload, 2200);
+          if (snap && snap.ok) {
+            eventClrSeq = Number(snap.deficit_cleared_seq) || 0;
+            eventStopReason = String(snap.stop_reason || '');
+          }
+          syncHandledStop = applyUniversalSnapshot(snap, true);
+        } else {
+          // Non-blocking in Tier 1 so Cloudflare/LAN latency never slows down bet cadence
+          gmJson(`${cfg.syncUrl}/sync/event`, 'POST', evPayload, 2500).then((snap) => {
+            if (snap && snap.ok) {
+              applyUniversalSnapshot(snap, !roundInFlight);
+              render();
+            }
+          });
         }
-        syncHandledStop = applyUniversalSnapshot(snap, true);
       }
       if (hitMaxTierStop && sess.waitingDeficitResume) {
         if (eventStopReason) {
@@ -1391,20 +1419,6 @@
     $('sd-status').textContent = 'Starting...';
     try {
       const bStart = captureLocalBalances();
-      if (cfg.syncUrl) {
-        const [, snap0] = await Promise.all([
-          gmJson(`${cfg.syncUrl}/sync/prepare`, 'POST', { room: cfg.syncRoom || 'default', profit_goal: cfg.profitGoal || '0' }, 2000),
-          gmJson(`${cfg.syncUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}&running=1&wait_def=0&balance=${encodeURIComponent(bStart.live)}&start_bal=${encodeURIComponent(bStart.start)}`, 'GET', null, 2000),
-        ]);
-        applyUniversalSnapshot(snap0, true);
-        if (snap0 && snap0.ok && snap0.stop_reason) {
-          $('sd-start').textContent = '▶ START';
-          $('sd-start').style.background = '#059669';
-          $('sd-status').textContent = String(snap0.stop_reason);
-          render();
-          return;
-        }
-      }
       if (sess.goalCompleted || (sess.lastGoalStr && cfg.profitGoal !== sess.lastGoalStr)) {
         sess.goalBaseline = sess.sessionProfit;
         sess.goalCompleted = false;
@@ -1424,6 +1438,17 @@
       $('sd-start').textContent = '⏹ STOP';
       $('sd-start').style.background = '#dc2626';
       $('sd-status').textContent = 'Running...';
+      if (cfg.syncUrl) {
+        Promise.all([
+          gmJson(`${cfg.syncUrl}/sync/prepare`, 'POST', { room: cfg.syncRoom || 'default', profit_goal: cfg.profitGoal || '0' }, 2000),
+          gmJson(`${cfg.syncUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}&running=1&wait_def=0&balance=${encodeURIComponent(bStart.live)}&start_bal=${encodeURIComponent(bStart.start)}`, 'GET', null, 2000),
+        ]).then(([, snap0]) => {
+          if (snap0 && snap0.ok) {
+            applyUniversalSnapshot(snap0, !roundInFlight);
+            render();
+          }
+        });
+      }
       loop();
     } finally {
       starting = false;
