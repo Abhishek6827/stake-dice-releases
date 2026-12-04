@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      3.1.9
+// @version      3.2.0
 // @description  Clean Mobile HUD (PC-only Connect button, Host-Only Manual Sync Bet, Header Device Tracker, Host-Only Min Run, LAN/HTTPS Auto-Sync).
 // @match        *://*/*casino/games/*dice*
 // @run-at       document-idle
@@ -21,7 +21,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '3.1.9';
+  const APP_VERSION = '3.2.0';
   const MANIFEST_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_version.json';
   const SCRIPT_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js';
   const DEFAULT_SYNC_URL = 'http://192.168.31.193:18765';
@@ -184,9 +184,8 @@
     },
     saved.sess || {}
   );
-  // Always start fresh sync sequence cursors on page load/reconnect so Host restarts never break config/cmd/deficit sync
+  // Reset ephemeral command/config/wake cursors on page load (NEVER reset syncResetSeq here so Step N->N+1 reload keeps progression!)
   Object.assign(sess, {
-    syncResetSeq: 0,
     lastConfigSeq: 0,
     lastCmdSeq: -1,
     deficitWaitSeq: 0,
@@ -378,7 +377,7 @@
 
   root.innerHTML = `
     <div id="sd-hdr" style="display:flex;justify-content:space-between;align-items:center;background:#162238;padding:6px 8px;user-select:none;flex-shrink:0;gap:4px;">
-      <span style="color:#34d399;font-weight:700;white-space:nowrap;">Stake HUD v3.1.9</span>
+      <span style="color:#34d399;font-weight:700;white-space:nowrap;">Stake HUD v3.2.0</span>
       <div style="display:flex;gap:3px;font-size:10px;">
         <button id="sd-trk" style="background:#0f766e;color:#ccfbf1;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Tracker</button>
         <button id="sd-col" style="background:#1e3a8a;color:#bfdbfe;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Collapse</button>
@@ -709,6 +708,9 @@
     let triggerResumeMsg = 'Universal Deficit = 0! Auto-resuming Tier 1 Step 1...';
     if (allowStateMutate) {
       const remSeq = Number(snap.reset_seq) || 0;
+      if (remSeq < (Number(sess.syncResetSeq) || 0)) {
+        sess.syncResetSeq = remSeq;
+      }
       if (remSeq > (Number(sess.syncResetSeq) || 0)) {
         Object.assign(sess, {
           currentStep: 1, tier: 1, waitingForB: false, tierLossAccum: 0, recoveryDeficit: 0,
@@ -728,7 +730,7 @@
       if (snap.goal_baseline !== undefined) sess.goalBaseline = parseFloat(snap.goal_baseline) || 0;
       if (snap.goal_completed !== undefined) sess.goalCompleted = Boolean(snap.goal_completed);
       if (snap.last_goal_str !== undefined) sess.lastGoalStr = String(snap.last_goal_str || '');
-      if ((sess.tier >= 2 || prevLocalDef > 0) && sess.recoveryDeficit <= 0) {
+      if (sess.tier >= 2 && sess.recoveryDeficit <= 0) {
         sess.tier = 1;
         sess.currentStep = 1;
         sess.waitingForB = false;

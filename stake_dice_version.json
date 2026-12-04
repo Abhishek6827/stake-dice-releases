@@ -1,8 +1,8 @@
 {
-  "version": "3.1.8",
-  "script_version": "3.1.9",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v3.1.8/StakeDiceOverlay.exe",
+  "version": "3.2.0",
+  "script_version": "3.2.0",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v3.2.0/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "b32f5d3d2a2e10711bf7e39ea9b2cfc3268d3572c6ffd44c7a62e9f796c0e50a",
-  "notes": "v3.1.9 (Mobile): Added automatic LAN/Public HTTPS reconnect on 3 consecutive HTTP 530 / fetch errors + v3.1.8 deficit wait-sequence fix."
+  "sha256": "76bd2ab09cb2405f6d76c91b1859e3ab2a8ac8f1c6435cddf2d928f2f444bba9",
+  "notes": "v3.2.0: Preserve Tier-1 step progression across Reload @ Step and peer deficit clears (fixed Wait-B Low=0 Step 2 reload -> Step 3)."
 }
