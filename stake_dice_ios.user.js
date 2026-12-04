@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      3.1.7
+// @version      3.1.8
 // @description  Clean Mobile HUD (PC-only Connect button, Host-Only Manual Sync Bet, Header Device Tracker, Host-Only Min Run, LAN/HTTPS Auto-Sync).
 // @match        *://*/*casino/games/*dice*
 // @run-at       document-idle
@@ -21,7 +21,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '3.1.7';
+  const APP_VERSION = '3.1.8';
   const MANIFEST_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_version.json';
   const SCRIPT_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js';
   const DEFAULT_SYNC_URL = 'http://192.168.31.193:18765';
@@ -184,6 +184,15 @@
     },
     saved.sess || {}
   );
+  // Always start fresh sync sequence cursors on page load/reconnect so Host restarts never break config/cmd/deficit sync
+  Object.assign(sess, {
+    syncResetSeq: 0,
+    lastConfigSeq: 0,
+    lastCmdSeq: -1,
+    deficitWaitSeq: 0,
+    deficitWakeSeq: 0,
+    lastDeficitClearedSeq: 0,
+  });
 
   // DOM helpers for Stake Dice (cached refs prevent full-DOM reflow storms on mobile)
   let cachedBetInput = null;
@@ -369,7 +378,7 @@
 
   root.innerHTML = `
     <div id="sd-hdr" style="display:flex;justify-content:space-between;align-items:center;background:#162238;padding:6px 8px;user-select:none;flex-shrink:0;gap:4px;">
-      <span style="color:#34d399;font-weight:700;white-space:nowrap;">Stake HUD v3.1.7</span>
+      <span style="color:#34d399;font-weight:700;white-space:nowrap;">Stake HUD v3.1.8</span>
       <div style="display:flex;gap:3px;font-size:10px;">
         <button id="sd-trk" style="background:#0f766e;color:#ccfbf1;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Tracker</button>
         <button id="sd-col" style="background:#1e3a8a;color:#bfdbfe;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Collapse</button>
@@ -640,6 +649,14 @@
     $('sd-sync-st').style.color = '#34d399';
 
     const cfgSeq = Number(snap.config_seq) || 0;
+    if (cfgSeq > 0 && cfgSeq < (Number(sess.lastConfigSeq) || 0)) {
+      // Host Hub restarted with lower sequence counters -> reset cursors and re-sync cleanly
+      sess.lastConfigSeq = 0;
+      sess.syncResetSeq = 0;
+      sess.deficitWakeSeq = 0;
+      sess.lastDeficitClearedSeq = 0;
+      sess.lastCmdSeq = -1;
+    }
     if (cfgSeq > (Number(sess.lastConfigSeq) || 0)) {
       sess.lastConfigSeq = cfgSeq;
       applyHostConfig(snap.host_config);
@@ -1311,7 +1328,6 @@
         running = false;
         sess.reloadWatchdogActive = false;
         sess.autoResumeAfterReload = false;
-        if (cfg.syncUrl) sess.waitingDeficitResume = true;
         $('sd-status').textContent = `STOPPED: Max Tier ${sess.tier} Step ${cfg.maxSteps} hit!`;
       }
 
@@ -1338,10 +1354,26 @@
           decimals: dec,
         };
         if (hitMaxTierStop || sess.tier >= 2) {
-          const snap = await gmJson(`${cfg.syncUrl}/sync/event`, 'POST', evPayload, 2200);
+          let snap = await gmJson(`${cfg.syncUrl}/sync/event`, 'POST', evPayload, 2500);
+          if ((!snap || !snap.ok) && hitMaxTierStop) {
+            await new Promise((r) => setTimeout(r, 350));
+            snap = await gmJson(`${cfg.syncUrl}/sync/event`, 'POST', evPayload, 3000);
+          }
           if (snap && snap.ok) {
             eventClrSeq = Number(snap.deficit_cleared_seq) || 0;
             eventStopReason = String(snap.stop_reason || '');
+            if (hitMaxTierStop) {
+              // Anchor wait sequences BEFORE arming waitingDeficitResume & calling applyUniversalSnapshot
+              sess.deficitWaitSeq = eventClrSeq;
+              sess.deficitWakeSeq = Math.max(Number(sess.deficitWakeSeq) || 0, Number(snap.wake_seq) || 0);
+              const uDefNow = parseFloat(snap.universal_deficit) || 0;
+              if (!eventStopReason && uDefNow > 0) {
+                sess.waitingDeficitResume = true;
+              }
+            }
+          } else if (hitMaxTierStop) {
+            sess.waitingDeficitResume = false;
+            $('sd-status').textContent = `STOPPED: Max Tier ${sess.tier} (Sync offline — paused safely)`;
           }
           syncHandledStop = applyUniversalSnapshot(snap, true);
         } else {
@@ -1355,12 +1387,7 @@
         }
       }
       if (hitMaxTierStop && sess.waitingDeficitResume) {
-        if (eventStopReason) {
-          sess.waitingDeficitResume = false;
-        } else {
-          sess.deficitWaitSeq = eventClrSeq;
-          $('sd-status').textContent = `STOPPED: Max Tier ${sess.tier} Step ${cfg.maxSteps} — Waiting Deficit = 0`;
-        }
+        $('sd-status').textContent = `STOPPED: Max Tier ${sess.tier} Step ${cfg.maxSteps} — Waiting Deficit = 0`;
       }
       if (!isScoutRound && !hitMaxTierStop && (!cfg.syncUrl || !syncHandledStop)) {
         const goal = parseFloat(cfg.profitGoal) || 0;

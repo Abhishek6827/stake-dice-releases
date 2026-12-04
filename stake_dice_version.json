@@ -1,8 +1,8 @@
 {
-  "version": "3.1.5",
-  "script_version": "3.1.7",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v3.1.5/StakeDiceOverlay.exe",
+  "version": "3.1.8",
+  "script_version": "3.1.8",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v3.1.8/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "7fcea24bda01462a17319f46e83ec28140298ed977fce84490de1b845e97ed42",
-  "notes": "v3.1.7 (Mobile): Fixed ReferenceError (esc TDZ before acctLine) in renderTracker() that left Tracker empty and stopped Auto-Loop when Tracker opened."
+  "sha256": "b32f5d3d2a2e10711bf7e39ea9b2cfc3268d3572c6ffd44c7a62e9f796c0e50a",
+  "notes": "v3.1.8: Fixed deficit wait-sequence race on hitMaxTierStop, reset stale localStorage/Hub sync sequence cursors on disconnect/reconnect/Host restart, and cleared deficit_queue/wake_targets on deficit=0."
 }
