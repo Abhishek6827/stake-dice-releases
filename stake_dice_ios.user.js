@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      3.1.6
+// @version      3.1.7
 // @description  Clean Mobile HUD (PC-only Connect button, Host-Only Manual Sync Bet, Header Device Tracker, Host-Only Min Run, LAN/HTTPS Auto-Sync).
 // @match        *://*/*casino/games/*dice*
 // @run-at       document-idle
@@ -21,7 +21,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '3.1.6';
+  const APP_VERSION = '3.1.7';
   const MANIFEST_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_version.json';
   const SCRIPT_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js';
   const DEFAULT_SYNC_URL = 'http://192.168.31.193:18765';
@@ -369,7 +369,7 @@
 
   root.innerHTML = `
     <div id="sd-hdr" style="display:flex;justify-content:space-between;align-items:center;background:#162238;padding:6px 8px;user-select:none;flex-shrink:0;gap:4px;">
-      <span style="color:#34d399;font-weight:700;white-space:nowrap;">Stake HUD v3.1.6</span>
+      <span style="color:#34d399;font-weight:700;white-space:nowrap;">Stake HUD v3.1.7</span>
       <div style="display:flex;gap:3px;font-size:10px;">
         <button id="sd-trk" style="background:#0f766e;color:#ccfbf1;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Tracker</button>
         <button id="sd-col" style="background:#1e3a8a;color:#bfdbfe;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Collapse</button>
@@ -878,6 +878,7 @@
     const pct = goal > 0 ? Math.max(0, Math.min(100, (prog / goal) * 100)) : 0;
     const rem = goal > 0 ? Math.max(0, goal - prog) : 0;
     const runCnt = rows.filter((r) => r.online && r.running).length;
+    const esc = (v) => String(v || '').replace(/[<>&"]/g, '');
     const acctRow = rows.find((r) => r.start_balance && r.balance);
     let acctLine = '';
     if (acctRow) {
@@ -891,8 +892,6 @@
     $('sd-trk-summary').innerHTML =
       `<span style="color:${prog >= 0 ? '#34d399' : '#f87171'};font-weight:700;">${useSync ? 'Univ' : 'Device'} Profit: ${formatNum(univP, dec)}</span> | Running: ${runCnt}/${rows.length}<br>` +
       `Goal: ${goal > 0 ? `${formatNum(prog, dec)} / ${cfg.profitGoal} (${pct.toFixed(1)}%)` : 'Off'} | Rem: ${goal > 0 ? formatNum(rem, dec) : '-'}${acctLine}`;
-
-    const esc = (v) => String(v || '').replace(/[<>&"]/g, '');
     $('sd-trk-list').innerHTML = rows.map((r) => {
       const did = esc(r.device_id || 'dev') + (r.is_host ? ' [H]' : '');
       let stLbl = 'STOP';
