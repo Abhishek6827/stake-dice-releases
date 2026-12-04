@@ -1,9 +1,10 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      3.1.1
+// @version      3.1.2
 // @description  Clean Mobile HUD (PC-only Connect button, Host-Only Manual Sync Bet, Header Device Tracker, Host-Only Min Run, LAN/HTTPS Auto-Sync).
 // @match        *://*/*casino/games/*dice*
+// @run-at       document-idle
 // @updateURL    https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js
 // @downloadURL  https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js
 // @grant        GM.xmlHttpRequest
@@ -20,7 +21,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '3.1.1';
+  const APP_VERSION = '3.1.2';
   const MANIFEST_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_version.json';
   const SCRIPT_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js';
   const DEFAULT_SYNC_URL = 'http://192.168.31.193:18765';
@@ -131,6 +132,7 @@
       minActiveEnabled: false,
       minActiveDevices: 2,
       collapsed: false,
+      trackerMode: false,
       interval: RESET_DEFAULTS.interval,
       profitGoal: '0.00500000',
       stopLoss: '0',
@@ -356,7 +358,7 @@
 
   root.innerHTML = `
     <div id="sd-hdr" style="display:flex;justify-content:space-between;align-items:center;background:#162238;padding:6px 8px;user-select:none;flex-shrink:0;gap:4px;">
-      <span style="color:#34d399;font-weight:700;white-space:nowrap;">Stake HUD v3.1.1</span>
+      <span style="color:#34d399;font-weight:700;white-space:nowrap;">Stake HUD v3.1.2</span>
       <div style="display:flex;gap:3px;font-size:10px;">
         <button id="sd-trk" style="background:#0f766e;color:#ccfbf1;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Tracker</button>
         <button id="sd-col" style="background:#1e3a8a;color:#bfdbfe;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Collapse</button>
@@ -418,7 +420,11 @@
       </div>
     </div>
   `;
-  document.body.appendChild(root);
+  const mountHud = () => {
+    if (document.body) document.body.appendChild(root);
+    else window.addEventListener('DOMContentLoaded', () => { if (document.body) document.body.appendChild(root); }, { once: true });
+  };
+  mountHud();
   ['touchstart', 'pointerdown', 'mousedown', 'focusin'].forEach((ev) => {
     root.addEventListener(ev, () => { lastHudInteractAt = Date.now(); }, { passive: true });
   });
@@ -431,7 +437,7 @@
   let roundInFlight = false;
   let manualBusy = false;
   let syncPollBusy = false;
-  let trackerMode = false;
+  let trackerMode = Boolean(cfg.trackerMode);
   let latestSnap = null;
   let reloadTimerToken = 0;
   let runStartedAt = null;
@@ -647,6 +653,11 @@
       saveState();
       if (remCmd === 'START' && !running && !starting) {
         startLoop();
+        return true;
+      }
+      if (remCmd === 'RELOAD_ALL') {
+        saveState();
+        location.reload();
         return true;
       }
       if (remCmd === 'MANUAL_BET') {
@@ -887,6 +898,8 @@
 
   $('sd-trk').onclick = () => {
     trackerMode = !trackerMode;
+    cfg.trackerMode = trackerMode;
+    saveState();
     if (trackerMode && hidden) {
       hidden = false;
       $('sd-body').style.display = 'block';
@@ -903,7 +916,14 @@
       render();
     }
   };
-  $('sd-trk-reload').onclick = () => { refreshTrackerNow(); };
+  $('sd-trk-reload').onclick = async () => {
+    $('sd-trk-reload').textContent = '...';
+    if (cfg.syncUrl) {
+      await gmJson(`${cfg.syncUrl}/sync/command`, 'POST', { room: cfg.syncRoom || 'default', command: 'RELOAD_ALL' }, 2500);
+    }
+    saveState();
+    location.reload();
+  };
 
   function syncInputs() {
     cfg.basePrice = $('sd-base').value.trim() || RESET_DEFAULTS.basePrice;
@@ -1540,6 +1560,14 @@
 
   setTimeout(() => checkScriptUpdate(true), 1500);
   applyCollapseLayout();
+  if (trackerMode) {
+    $('sd-main-view').style.display = 'none';
+    $('sd-trk-view').style.display = 'block';
+    $('sd-trk').textContent = 'Overlay';
+    $('sd-trk').style.background = '#059669';
+    renderTracker();
+    refreshTrackerNow();
+  }
   render();
 
   if (sess.autoResumeAfterReload) {

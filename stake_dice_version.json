@@ -1,8 +1,8 @@
 {
-  "version": "3.1.1",
-  "script_version": "3.1.1",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v3.1.1/StakeDiceOverlay.exe",
+  "version": "3.1.2",
+  "script_version": "3.1.2",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v3.1.2/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "09b2684fe05c28d423e6ffc6586e393b417700cac91ebcd7c1f4a50a94eb18a0",
-  "notes": "v3.1.1: Clean Mobile HUD (PC-only connect button + live status; removed URL bar, default Room box & auto currency selector), Host-only Manual Sync Bet (Amt + X), Header Device Tracker, and input-preserving Reset Stats."
+  "sha256": "aef8018a259207a2434327038d2566056a4133b97e00ee544cd226072b39cebc",
+  "notes": "v3.1.2: Fixed Desktop overlay flicker & oversized text (removed f_preview Configure loop), added universal RELOAD_ALL from Tracker Reload button, persisted Mobile Tracker mode across reloads, and guarded document.body mount so extension never disappears on reload."
 }
