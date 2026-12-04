@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      3.1.8
+// @version      3.1.9
 // @description  Clean Mobile HUD (PC-only Connect button, Host-Only Manual Sync Bet, Header Device Tracker, Host-Only Min Run, LAN/HTTPS Auto-Sync).
 // @match        *://*/*casino/games/*dice*
 // @run-at       document-idle
@@ -21,7 +21,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '3.1.8';
+  const APP_VERSION = '3.1.9';
   const MANIFEST_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_version.json';
   const SCRIPT_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js';
   const DEFAULT_SYNC_URL = 'http://192.168.31.193:18765';
@@ -378,7 +378,7 @@
 
   root.innerHTML = `
     <div id="sd-hdr" style="display:flex;justify-content:space-between;align-items:center;background:#162238;padding:6px 8px;user-select:none;flex-shrink:0;gap:4px;">
-      <span style="color:#34d399;font-weight:700;white-space:nowrap;">Stake HUD v3.1.8</span>
+      <span style="color:#34d399;font-weight:700;white-space:nowrap;">Stake HUD v3.1.9</span>
       <div style="display:flex;gap:3px;font-size:10px;">
         <button id="sd-trk" style="background:#0f766e;color:#ccfbf1;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Tracker</button>
         <button id="sd-col" style="background:#1e3a8a;color:#bfdbfe;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Collapse</button>
@@ -465,6 +465,8 @@
   let needsGameMult = true;
   let syncOnline = false;
   let syncDevs = 0;
+  let syncErrStreak = 0;
+  let syncReconnecting = false;
   let pendingUpdateUrl = '';
 
   function cleanFloat(n) {
@@ -631,13 +633,17 @@
 
   function applyUniversalSnapshot(snap, allowStateMutate = true) {
     if (!snap || !snap.ok) {
-      syncOnline = false;
-      const errTxt = snap && snap.error ? ` (${String(snap.error).slice(0, 12)})` : '';
-      $('sd-sync-st').textContent = cfg.syncUrl ? 'Err' : 'Off';
-      $('sd-sync-st').title = cfg.syncUrl ? `Sync error${errTxt}` : '';
-      $('sd-sync-st').style.color = cfg.syncUrl ? '#fb923c' : '#64748b';
+      syncErrStreak += 1;
+      if (!syncOnline || syncErrStreak >= 2) {
+        syncOnline = false;
+        const errTxt = snap && snap.error ? ` (${String(snap.error).slice(0, 12)})` : '';
+        $('sd-sync-st').textContent = cfg.syncUrl ? 'Err' : 'Off';
+        $('sd-sync-st').title = cfg.syncUrl ? `Sync error${errTxt}` : '';
+        $('sd-sync-st').style.color = cfg.syncUrl ? '#fb923c' : '#64748b';
+      }
       return false;
     }
+    syncErrStreak = 0;
     syncOnline = true;
     latestSnap = snap;
     syncDevs = Number(snap.active_devices) || 0;
@@ -1595,6 +1601,38 @@
     startLoop();
   };
 
+  async function tryAutoReconnectSync() {
+    if (syncReconnecting || !cfg.syncUrl) return;
+    syncReconnecting = true;
+    try {
+      const rm = String(cfg.syncRoom || 'default').trim() || 'default';
+      const bPoll = captureLocalBalances();
+      const qs = `room=${encodeURIComponent(rm)}&device_id=${encodeURIComponent(deviceId)}&running=${running ? '1' : '0'}&wait_def=${sess.waitingDeficitResume ? '1' : '0'}&balance=${encodeURIComponent(bPoll.live)}&start_bal=${encodeURIComponent(bPoll.start)}`;
+      // Try fast LAN first, then discover latest PC1 Public HTTPS tunnel URL via beacon
+      const lanSnap = await gmJson(`${DEFAULT_SYNC_URL}/sync/state?${qs}`, 'GET', null, 1500);
+      if (lanSnap && lanSnap.ok) {
+        cfg.syncUrl = DEFAULT_SYNC_URL;
+        saveState();
+        applyUniversalSnapshot(lanSnap, !running);
+        render();
+        return;
+      }
+      const pubUrl = await discoverPublicUrl(rm);
+      if (pubUrl) {
+        const pubSnap = await gmJson(`${pubUrl}/sync/state?${qs}`, 'GET', null, 4000);
+        if (pubSnap && pubSnap.ok) {
+          cfg.syncUrl = pubUrl;
+          saveState();
+          applyUniversalSnapshot(pubSnap, !running);
+          render();
+          if (!running) $('sd-status').textContent = `Auto-reconnected Public (${syncDevs}d)`;
+        }
+      }
+    } finally {
+      syncReconnecting = false;
+    }
+  }
+
   setInterval(() => { if (running) render(); }, 1000);
   setInterval(async () => {
     if (!cfg.syncUrl || syncPollBusy || roundInFlight || starting || manualBusy) return;
@@ -1605,6 +1643,7 @@
       const snap = await gmJson(`${cfg.syncUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}&running=${running ? '1' : '0'}&wait_def=${sess.waitingDeficitResume ? '1' : '0'}&balance=${encodeURIComponent(bPoll.live)}&start_bal=${encodeURIComponent(bPoll.start)}`, 'GET', null, tOut);
       // While running, background poller checks stop_reason & device badge only; loop() mutates tier/step sequentially
       if (applyUniversalSnapshot(snap, !running)) render();
+      else if (syncErrStreak >= 3) tryAutoReconnectSync();
     } finally {
       syncPollBusy = false;
     }
