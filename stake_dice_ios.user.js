@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      3.2.2
+// @version      3.2.3
 // @description  Clean Mobile HUD (PC-only Connect button, Host-Only Manual Sync Bet, Header Device Tracker, Host-Only Min Run, LAN/HTTPS Auto-Sync).
 // @match        *://*/*casino/games/*dice*
 // @run-at       document-idle
@@ -21,7 +21,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '3.2.2';
+  const APP_VERSION = '3.2.3';
   const MANIFEST_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_version.json';
   const SCRIPT_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js';
   const DEFAULT_SYNC_URL = 'http://192.168.31.193:18765';
@@ -140,10 +140,47 @@
       strategy: 'multiplier',
       syncUrl: '',
       syncRoom: 'default',
+      deviceName: '',
+      customDeviceName: false,
     },
     saved.cfg || {}
   );
 
+  function detectDefaultDeviceName() {
+    const ua = String(navigator.userAgent || '');
+    if (/iPhone/i.test(ua)) return 'iPhone';
+    if (/iPad/i.test(ua)) return 'iPad';
+    if (/Android/i.test(ua)) {
+      const m = ua.match(/Android[^;]*;\s*([^;)]+?)\s*(?:Build\/|\))/i);
+      const cand = m ? m[1].trim() : '';
+      if (cand && cand.toUpperCase() !== 'K' && !/^(Linux|U|wv|Android)$/i.test(cand)) {
+        return cand.slice(0, 24);
+      }
+      return 'Android';
+    }
+    if (/Windows/i.test(ua)) return 'Win-Web';
+    if (/Macintosh|Mac OS/i.test(ua)) return 'Mac-Web';
+    return 'Mobile';
+  }
+
+  function getDeviceDisplayName() {
+    const cur = String(cfg.deviceName || '').trim();
+    return cur || detectDefaultDeviceName();
+  }
+
+  if (!cfg.deviceName) {
+    cfg.deviceName = detectDefaultDeviceName();
+  }
+  if (!cfg.customDeviceName && navigator.userAgentData && typeof navigator.userAgentData.getHighEntropyValues === 'function') {
+    navigator.userAgentData.getHighEntropyValues(['model']).then((uaInfo) => {
+      const mdl = String((uaInfo && uaInfo.model) || '').trim();
+      if (mdl && !cfg.customDeviceName) {
+        cfg.deviceName = mdl.slice(0, 24);
+        if (typeof saveState === 'function') saveState();
+        if (typeof trackerMode !== 'undefined' && trackerMode && typeof renderTracker === 'function') renderTracker();
+      }
+    }).catch(() => {});
+  }
   const deviceId = saved.deviceId || `mob-${Math.random().toString(36).slice(2, 10)}`;
 
   const sess = Object.assign(
@@ -374,7 +411,7 @@
 
   root.innerHTML = `
     <div id="sd-hdr" style="display:flex;justify-content:space-between;align-items:center;background:#162238;padding:6px 8px;user-select:none;flex-shrink:0;gap:4px;">
-      <span style="color:#34d399;font-weight:700;white-space:nowrap;">Stake HUD v3.2.2</span>
+      <span style="color:#34d399;font-weight:700;white-space:nowrap;">Stake HUD v3.2.3</span>
       <div style="display:flex;gap:3px;font-size:10px;">
         <button id="sd-trk" style="background:#0f766e;color:#ccfbf1;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Tracker</button>
         <button id="sd-col" style="background:#1e3a8a;color:#bfdbfe;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Collapse</button>
@@ -427,9 +464,12 @@
       <pre id="sd-prev" style="background:#090d16;border-radius:6px;padding:5px;margin:4px 0 0;font-size:10px;max-height:95px;overflow:auto;"></pre>
       </div>
       <div id="sd-trk-view" style="display:none;">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
-          <span style="color:#67e8f9;font-weight:700;">DEVICE TRACKER (Bal &amp; Earned)</span>
-          <button id="sd-trk-reload" style="background:#0f766e;color:#ccfbf1;border:0;border-radius:4px;padding:3px 8px;font-weight:700;cursor:pointer;">↻ Reload</button>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;gap:4px;">
+          <span style="color:#67e8f9;font-weight:700;">DEVICE TRACKER</span>
+          <div style="display:flex;gap:4px;">
+            <button id="sd-trk-name" style="background:#1e293b;color:#fbbf24;border:1px solid #475569;border-radius:4px;padding:3px 6px;font-weight:700;cursor:pointer;">✎ Name</button>
+            <button id="sd-trk-reload" style="background:#0f766e;color:#ccfbf1;border:0;border-radius:4px;padding:3px 8px;font-weight:700;cursor:pointer;">↻ Reload</button>
+          </div>
         </div>
         <div id="sd-trk-summary" style="background:#111c33;border:1px solid #10b981;border-radius:6px;padding:6px;margin-bottom:5px;font-family:monospace;font-size:10px;line-height:1.45;"></div>
         <div id="sd-trk-list" style="display:flex;flex-direction:column;gap:4px;max-height:240px;overflow-y:auto;"></div>
@@ -889,7 +929,7 @@
   function buildSyncStateUrl(baseUrl, runFlag = null, waitDefFlag = null, bInfo = null) {
     const b = bInfo || captureLocalBalances();
     const m = getLocalStepMeta();
-    let qs = `room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}`;
+    let qs = `room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}&device_name=${encodeURIComponent(getDeviceDisplayName())}`;
     if (runFlag !== null) qs += `&running=${runFlag ? '1' : '0'}`;
     if (waitDefFlag !== null) qs += `&wait_def=${waitDefFlag ? '1' : '0'}`;
     qs += `&balance=${encodeURIComponent(b.live)}&start_bal=${encodeURIComponent(b.start)}`;
@@ -908,6 +948,7 @@
       ? latestSnap.device_tracker
       : [{
           device_id: deviceId,
+          device_name: getDeviceDisplayName(),
           is_host: false,
           online: true,
           running,
@@ -945,7 +986,7 @@
       `<span style="color:${prog >= 0 ? '#34d399' : '#f87171'};font-weight:700;">${useSync ? 'Univ' : 'Device'} Profit: ${formatNum(univP, dec)}</span> | Running: ${runCnt}/${rows.length}<br>` +
       `Goal: ${goal > 0 ? `${formatNum(prog, dec)} / ${cfg.profitGoal} (${pct.toFixed(1)}%)` : 'Off'} | Rem: ${goal > 0 ? formatNum(rem, dec) : '-'}${acctLine}`;
     $('sd-trk-list').innerHTML = rows.map((r) => {
-      const did = esc(r.device_id || 'dev') + (r.is_host ? ' [H]' : '');
+      const did = esc(r.device_name || r.device_id || 'dev') + (r.is_host ? ' [H]' : '');
       let stLbl = 'STOP';
       let stCol = '#f87171';
       if (!r.online) { stLbl = 'OFF'; stCol = '#64748b'; }
@@ -1007,6 +1048,21 @@
     } else {
       render();
     }
+  };
+  $('sd-trk-name').onclick = () => {
+    const next = prompt('Tracker Device Name (blank = auto):', getDeviceDisplayName());
+    if (next === null) return;
+    const clean = String(next).trim().slice(0, 24);
+    if (clean) {
+      cfg.deviceName = clean;
+      cfg.customDeviceName = true;
+    } else {
+      cfg.customDeviceName = false;
+      cfg.deviceName = detectDefaultDeviceName();
+    }
+    saveState();
+    renderTracker();
+    refreshTrackerNow();
   };
   $('sd-trk-reload').onclick = async () => {
     $('sd-trk-reload').textContent = '...';
@@ -1378,6 +1434,7 @@
         const evPayload = {
           room: cfg.syncRoom || 'default',
           device_id: deviceId,
+          device_name: getDeviceDisplayName(),
           won: after.isWin,
           stake: betStr,
           payout: cfg.gameMult || '1.3944',
@@ -1593,6 +1650,7 @@
         const snap = await gmJson(`${cfg.syncUrl}/sync/event`, 'POST', {
           room: cfg.syncRoom || 'default',
           device_id: deviceId,
+          device_name: getDeviceDisplayName(),
           won: after.isWin,
           stake: mBet,
           payout: mMult,

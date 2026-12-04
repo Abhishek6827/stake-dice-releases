@@ -1,8 +1,8 @@
 {
-  "version": "3.2.2",
-  "script_version": "3.2.2",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v3.2.2/StakeDiceOverlay.exe",
+  "version": "3.2.3",
+  "script_version": "3.2.3",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v3.2.3/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "1378e52f090ffab287cd88e7c8f45612269d35818d4bb63be738dffefcbac4a8",
-  "notes": "v3.2.2: Stop Desktop Tracker button from firing RELOAD_ALL across devices and preserve Mobile deficitWaitSeq across explicit reloads."
+  "sha256": "a1d5cd0733f8e34413496119de6fda880fa47bb105f496c82b1e682416512480",
+  "notes": "v3.2.3: Display readable auto-detected Mobile model names (e.g. iPhone, Pixel 8, SM-S918B) + 1-tap Rename in Tracker instead of random mob-* codes."
 }
