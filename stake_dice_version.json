@@ -1,8 +1,8 @@
 {
-  "version": "3.1.2",
-  "script_version": "3.1.2",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v3.1.2/StakeDiceOverlay.exe",
+  "version": "3.1.3",
+  "script_version": "3.1.3",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v3.1.3/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "aef8018a259207a2434327038d2566056a4133b97e00ee544cd226072b39cebc",
-  "notes": "v3.1.2: Fixed Desktop overlay flicker & oversized text (removed f_preview Configure loop), added universal RELOAD_ALL from Tracker Reload button, persisted Mobile Tracker mode across reloads, and guarded document.body mount so extension never disappears on reload."
+  "sha256": "37f66336ecb4d7155e05dabc173bb4b093f657dff49383161325622241737c76",
+  "notes": "v3.1.3: Exact real balance delta in Tracker (EARNED = Live Bal - Start Bal, e.g. 1200 - 500 = +700) across Desktop and Mobile."
 }

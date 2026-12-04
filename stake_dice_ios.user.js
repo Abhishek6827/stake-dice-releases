@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      3.1.2
+// @version      3.1.3
 // @description  Clean Mobile HUD (PC-only Connect button, Host-Only Manual Sync Bet, Header Device Tracker, Host-Only Min Run, LAN/HTTPS Auto-Sync).
 // @match        *://*/*casino/games/*dice*
 // @run-at       document-idle
@@ -21,7 +21,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '3.1.2';
+  const APP_VERSION = '3.1.3';
   const MANIFEST_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_version.json';
   const SCRIPT_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js';
   const DEFAULT_SYNC_URL = 'http://192.168.31.193:18765';
@@ -358,7 +358,7 @@
 
   root.innerHTML = `
     <div id="sd-hdr" style="display:flex;justify-content:space-between;align-items:center;background:#162238;padding:6px 8px;user-select:none;flex-shrink:0;gap:4px;">
-      <span style="color:#34d399;font-weight:700;white-space:nowrap;">Stake HUD v3.1.2</span>
+      <span style="color:#34d399;font-weight:700;white-space:nowrap;">Stake HUD v3.1.3</span>
       <div style="display:flex;gap:3px;font-size:10px;">
         <button id="sd-trk" style="background:#0f766e;color:#ccfbf1;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Tracker</button>
         <button id="sd-col" style="background:#1e3a8a;color:#bfdbfe;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Collapse</button>
@@ -867,9 +867,11 @@
       const lb = esc(r.balance || '-');
       const dp = parseFloat(r.profit) || 0;
       const gp = parseFloat(r.goal_profit) || 0;
-      const earnedVal = goal > 0 ? gp : dp;
+      const sbNum = parseFloat(String(r.start_balance || '').replace(/,/g, ''));
+      const lbNum = parseFloat(String(r.balance || '').replace(/,/g, ''));
+      const earnedVal = (Number.isFinite(sbNum) && Number.isFinite(lbNum)) ? (lbNum - sbNum) : (goal > 0 ? gp : dp);
       const dpTxt = `${earnedVal > 0 ? '+' : ''}${formatNum(earnedVal, dec)}`;
-      const gpPct = goal > 0 ? ` (${((gp / goal) * 100).toFixed(1)}% goal)` : '';
+      const gpPct = goal > 0 ? ` (${((earnedVal / goal) * 100).toFixed(1)}% goal)` : '';
       return `<div style="background:#0f172a;border-left:3px solid ${stCol};border-radius:4px;padding:5px 6px;font-family:monospace;font-size:10px;line-height:1.35;">` +
         `<div style="display:flex;justify-content:space-between;font-weight:700;"><span style="color:#e2e8f0;">${did}</span><span style="color:${stCol};">${stLbl}</span></div>` +
         `<div style="color:#94a3b8;">Bal: ${sb} → <span style="color:#fbbf24;">${lb}</span> | R:${Number(r.rounds) || 0}(${Number(r.wins) || 0}/${Number(r.losses) || 0})</div>` +
