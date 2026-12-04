@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      3.2.1
+// @version      3.2.2
 // @description  Clean Mobile HUD (PC-only Connect button, Host-Only Manual Sync Bet, Header Device Tracker, Host-Only Min Run, LAN/HTTPS Auto-Sync).
 // @match        *://*/*casino/games/*dice*
 // @run-at       document-idle
@@ -21,7 +21,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '3.2.1';
+  const APP_VERSION = '3.2.2';
   const MANIFEST_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_version.json';
   const SCRIPT_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js';
   const DEFAULT_SYNC_URL = 'http://192.168.31.193:18765';
@@ -184,13 +184,10 @@
     },
     saved.sess || {}
   );
-  // Reset ephemeral command/config/wake cursors on page load (NEVER reset syncResetSeq here so Step N->N+1 reload keeps progression!)
+  // Reset ephemeral command/config cursors on page load (NEVER reset syncResetSeq/deficitWaitSeq/deficitWakeSeq so reloads preserve Step & deficit pauses!)
   Object.assign(sess, {
     lastConfigSeq: 0,
     lastCmdSeq: -1,
-    deficitWaitSeq: 0,
-    deficitWakeSeq: 0,
-    lastDeficitClearedSeq: 0,
   });
 
   // DOM helpers for Stake Dice (cached refs prevent full-DOM reflow storms on mobile)
@@ -377,7 +374,7 @@
 
   root.innerHTML = `
     <div id="sd-hdr" style="display:flex;justify-content:space-between;align-items:center;background:#162238;padding:6px 8px;user-select:none;flex-shrink:0;gap:4px;">
-      <span style="color:#34d399;font-weight:700;white-space:nowrap;">Stake HUD v3.2.1</span>
+      <span style="color:#34d399;font-weight:700;white-space:nowrap;">Stake HUD v3.2.2</span>
       <div style="display:flex;gap:3px;font-size:10px;">
         <button id="sd-trk" style="background:#0f766e;color:#ccfbf1;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Tracker</button>
         <button id="sd-col" style="background:#1e3a8a;color:#bfdbfe;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Collapse</button>
@@ -744,6 +741,8 @@
           const uDef = parseFloat(snap.universal_deficit) || 0;
           const clrSeq = Number(snap.deficit_cleared_seq) || 0;
           const wakeSeq = Number(snap.wake_seq) || 0;
+          if (clrSeq < (Number(sess.deficitWaitSeq) || 0)) sess.deficitWaitSeq = clrSeq;
+          if (wakeSeq < (Number(sess.deficitWakeSeq) || 0)) sess.deficitWakeSeq = wakeSeq;
           const defCleared = uDef <= 0 || clrSeq > (Number(sess.deficitWaitSeq) || 0);
           const fifoWake = wakeSeq > (Number(sess.deficitWakeSeq) || 0);
           if (defCleared || fifoWake) {
