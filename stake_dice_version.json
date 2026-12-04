@@ -1,8 +1,8 @@
 {
-  "version": "3.2.0",
-  "script_version": "3.2.0",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v3.2.0/StakeDiceOverlay.exe",
+  "version": "3.2.1",
+  "script_version": "3.2.1",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v3.2.1/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "76bd2ab09cb2405f6d76c91b1859e3ab2a8ac8f1c6435cddf2d928f2f444bba9",
-  "notes": "v3.2.0: Preserve Tier-1 step progression across Reload @ Step and peer deficit clears (fixed Wait-B Low=0 Step 2 reload -> Step 3)."
+  "sha256": "4ef9028b56dcf064bfcd605ba3b9e74bef1032ed2bbeced6e49f75ad152796d9",
+  "notes": "v3.2.1: Display live per-device Step number & Step Price (e.g. S3 / 16, S3(B) / 16, T2 S1 / 1024) in Desktop & Mobile Device Trackers."
 }

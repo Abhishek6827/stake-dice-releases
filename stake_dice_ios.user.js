@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      3.2.0
+// @version      3.2.1
 // @description  Clean Mobile HUD (PC-only Connect button, Host-Only Manual Sync Bet, Header Device Tracker, Host-Only Min Run, LAN/HTTPS Auto-Sync).
 // @match        *://*/*casino/games/*dice*
 // @run-at       document-idle
@@ -21,7 +21,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '3.2.0';
+  const APP_VERSION = '3.2.1';
   const MANIFEST_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_version.json';
   const SCRIPT_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js';
   const DEFAULT_SYNC_URL = 'http://192.168.31.193:18765';
@@ -377,7 +377,7 @@
 
   root.innerHTML = `
     <div id="sd-hdr" style="display:flex;justify-content:space-between;align-items:center;background:#162238;padding:6px 8px;user-select:none;flex-shrink:0;gap:4px;">
-      <span style="color:#34d399;font-weight:700;white-space:nowrap;">Stake HUD v3.2.0</span>
+      <span style="color:#34d399;font-weight:700;white-space:nowrap;">Stake HUD v3.2.1</span>
       <div style="display:flex;gap:3px;font-size:10px;">
         <button id="sd-trk" style="background:#0f766e;color:#ccfbf1;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Tracker</button>
         <button id="sd-col" style="background:#1e3a8a;color:#bfdbfe;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Collapse</button>
@@ -875,12 +875,36 @@
     };
   }
 
+  function getLocalStepMeta() {
+    const isTiered = cfg.strategy === 'tiered_recovery' || cfg.strategy === 'wait_b_trigger';
+    const effTier = isTiered ? (Number(sess.tier) || 1) : 1;
+    const step = Math.max(1, Number(sess.currentStep) || 1);
+    return {
+      step,
+      tier: effTier,
+      step_bet: computeStepStr(cfg, step, effTier),
+      wait_b: cfg.strategy === 'wait_b_trigger' && Boolean(sess.waitingForB),
+    };
+  }
+
+  function buildSyncStateUrl(baseUrl, runFlag = null, waitDefFlag = null, bInfo = null) {
+    const b = bInfo || captureLocalBalances();
+    const m = getLocalStepMeta();
+    let qs = `room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}`;
+    if (runFlag !== null) qs += `&running=${runFlag ? '1' : '0'}`;
+    if (waitDefFlag !== null) qs += `&wait_def=${waitDefFlag ? '1' : '0'}`;
+    qs += `&balance=${encodeURIComponent(b.live)}&start_bal=${encodeURIComponent(b.start)}`;
+    qs += `&step=${m.step}&tier=${m.tier}&step_bet=${encodeURIComponent(m.step_bet)}&wait_b=${m.wait_b ? '1' : '0'}`;
+    return `${String(baseUrl || '').replace(/\/+$/, '')}/sync/state?${qs}`;
+  }
+
   function renderTracker() {
     if (!trackerMode) return;
     const dec = resolveDecimals(cfg.basePrice, cfg.precision);
     const goal = parseFloat(cfg.profitGoal) || 0;
     const bInfo = captureLocalBalances();
     const useSync = syncOnline && cfg.syncUrl && latestSnap && latestSnap.ok && Array.isArray(latestSnap.device_tracker);
+    const mOff = getLocalStepMeta();
     const rows = useSync
       ? latestSnap.device_tracker
       : [{
@@ -889,6 +913,10 @@
           online: true,
           running,
           wait_def: Boolean(sess.waitingDeficitResume),
+          step: mOff.step,
+          tier: mOff.tier,
+          step_bet: mOff.step_bet,
+          wait_b: mOff.wait_b,
           start_balance: bInfo.start,
           balance: bInfo.live,
           profit: String(sess.localProfit || 0),
@@ -931,8 +959,12 @@
       const earnedVal = goal > 0 ? gp : dp;
       const dpTxt = `${earnedVal > 0 ? '+' : ''}${formatNum(earnedVal, dec)}`;
       const gpPct = goal > 0 ? ` (${((earnedVal / goal) * 100).toFixed(1)}% goal)` : '';
+      const stNum = Number(r.step) || 1;
+      const trNum = Number(r.tier) || 1;
+      const stBet = esc(String(r.step_bet || '').trim());
+      const stepTag = `${trNum >= 2 ? `T${trNum} S${stNum}` : `S${stNum}`}${r.wait_b ? '(B)' : ''}${stBet ? ` • ${stBet}` : ''}`;
       return `<div style="background:#0f172a;border-left:3px solid ${stCol};border-radius:4px;padding:5px 6px;font-family:monospace;font-size:10px;line-height:1.35;">` +
-        `<div style="display:flex;justify-content:space-between;font-weight:700;"><span style="color:#e2e8f0;">${did}</span><span style="color:${stCol};">${stLbl}</span></div>` +
+        `<div style="display:flex;justify-content:space-between;font-weight:700;gap:4px;"><span style="color:#e2e8f0;">${did} <span style="color:#38bdf8;">[${stepTag}]</span></span><span style="color:${stCol};white-space:nowrap;">${stLbl}</span></div>` +
         `<div style="color:#94a3b8;">Bal: ${sb} → <span style="color:#fbbf24;">${lb}</span> | R:${Number(r.rounds) || 0}(${Number(r.wins) || 0}/${Number(r.losses) || 0})</div>` +
         `<div style="color:${earnedVal >= 0 ? '#34d399' : '#f87171'};font-weight:700;">Device Earned: ${dpTxt}${gpPct}</div>` +
         `</div>`;
@@ -948,8 +980,7 @@
     $('sd-trk-reload').textContent = '...';
     try {
       const tOut = cfg.syncUrl.startsWith('https://') ? 4500 : 2500;
-      const url = `${cfg.syncUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}&running=${running ? '1' : '0'}&wait_def=${sess.waitingDeficitResume ? '1' : '0'}&balance=${encodeURIComponent(bInfo.live)}&start_bal=${encodeURIComponent(bInfo.start)}`;
-      const snap = await gmJson(url, 'GET', null, tOut);
+      const snap = await gmJson(buildSyncStateUrl(cfg.syncUrl, running, sess.waitingDeficitResume, bInfo), 'GET', null, tOut);
       if (snap && snap.ok) applyUniversalSnapshot(snap, !running);
       renderTracker();
     } finally {
@@ -1027,7 +1058,7 @@
     cfg.syncRoom = String(cfg.syncRoom || 'default').trim() || 'default';
     saveState();
     $('sd-status').textContent = 'Connecting PC (LAN / Auto-Public)...';
-    const lanSnap = await gmJson(`${DEFAULT_SYNC_URL}/sync/state?room=${encodeURIComponent(cfg.syncRoom)}&device_id=${encodeURIComponent(deviceId)}`, 'GET', null, 1500);
+    const lanSnap = await gmJson(buildSyncStateUrl(DEFAULT_SYNC_URL), 'GET', null, 1500);
     if (applyUniversalSnapshot(lanSnap, !running)) {
       render();
       $('sd-status').textContent = `Connected PC LAN (${syncDevs}d)!`;
@@ -1041,10 +1072,10 @@
     }
     cfg.syncUrl = pubUrl;
     saveState();
-    let pubSnap = await gmJson(`${pubUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom)}&device_id=${encodeURIComponent(deviceId)}`, 'GET', null, 4000);
+    let pubSnap = await gmJson(buildSyncStateUrl(pubUrl), 'GET', null, 4000);
     if (!pubSnap || !pubSnap.ok) {
       await new Promise((r) => setTimeout(r, 700));
-      pubSnap = await gmJson(`${pubUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom)}&device_id=${encodeURIComponent(deviceId)}`, 'GET', null, 4500);
+      pubSnap = await gmJson(buildSyncStateUrl(pubUrl), 'GET', null, 4500);
     }
     if (applyUniversalSnapshot(pubSnap, !running)) {
       render();
@@ -1200,7 +1231,7 @@
 
       if (sess.tier >= 2 && cfg.syncUrl) {
         $('sd-status').textContent = 'Checking LAN Universal Deficit (5s)...';
-        const snapPre = await gmJson(`${cfg.syncUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}`, 'GET', null, 5000);
+        const snapPre = await gmJson(buildSyncStateUrl(cfg.syncUrl), 'GET', null, 5000);
         const oldT = sess.tier;
         applyUniversalSnapshot(snapPre, true);
         if (!running) break;
@@ -1344,6 +1375,7 @@
       let eventClrSeq = Number(sess.lastDeficitClearedSeq) || 0;
       if (cfg.syncUrl && !isScoutRound) {
         const bEv = captureLocalBalances();
+        const mEv = getLocalStepMeta();
         const evPayload = {
           room: cfg.syncRoom || 'default',
           device_id: deviceId,
@@ -1357,6 +1389,10 @@
           balance: bEv.live,
           start_balance: bEv.start,
           is_host: false,
+          step: mEv.step,
+          tier: mEv.tier,
+          step_bet: mEv.step_bet,
+          wait_b: mEv.wait_b,
           profit_goal: cfg.profitGoal || '0',
           stop_loss: cfg.stopLoss || '0',
           decimals: dec,
@@ -1475,7 +1511,7 @@
       if (cfg.syncUrl) {
         Promise.all([
           gmJson(`${cfg.syncUrl}/sync/prepare`, 'POST', { room: cfg.syncRoom || 'default', profit_goal: cfg.profitGoal || '0' }, 2000),
-          gmJson(`${cfg.syncUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}&running=1&wait_def=0&balance=${encodeURIComponent(bStart.live)}&start_bal=${encodeURIComponent(bStart.start)}`, 'GET', null, 2000),
+          gmJson(buildSyncStateUrl(cfg.syncUrl, true, false, bStart), 'GET', null, 2000),
         ]).then(([, snap0]) => {
           if (snap0 && snap0.ok) {
             applyUniversalSnapshot(snap0, !roundInFlight);
@@ -1554,6 +1590,7 @@
 
       if (cfg.syncUrl) {
         const bEv = captureLocalBalances();
+        const mEv = getLocalStepMeta();
         const snap = await gmJson(`${cfg.syncUrl}/sync/event`, 'POST', {
           room: cfg.syncRoom || 'default',
           device_id: deviceId,
@@ -1567,6 +1604,10 @@
           balance: bEv.live,
           start_balance: bEv.start,
           is_host: false,
+          step: mEv.step,
+          tier: mEv.tier,
+          step_bet: mEv.step_bet,
+          wait_b: mEv.wait_b,
           profit_goal: cfg.profitGoal || '0',
           stop_loss: cfg.stopLoss || '0',
           decimals: dec,
@@ -1596,7 +1637,7 @@
       if (trackerMode) renderTracker();
       if (cfg.syncUrl) {
         const bStop = captureLocalBalances();
-        gmJson(`${cfg.syncUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}&running=0&wait_def=0&balance=${encodeURIComponent(bStop.live)}&start_bal=${encodeURIComponent(bStop.start)}`, 'GET', null, 2000);
+        gmJson(buildSyncStateUrl(cfg.syncUrl, false, false, bStop), 'GET', null, 2000);
       }
       return;
     }
@@ -1609,9 +1650,8 @@
     try {
       const rm = String(cfg.syncRoom || 'default').trim() || 'default';
       const bPoll = captureLocalBalances();
-      const qs = `room=${encodeURIComponent(rm)}&device_id=${encodeURIComponent(deviceId)}&running=${running ? '1' : '0'}&wait_def=${sess.waitingDeficitResume ? '1' : '0'}&balance=${encodeURIComponent(bPoll.live)}&start_bal=${encodeURIComponent(bPoll.start)}`;
       // Try fast LAN first, then discover latest PC1 Public HTTPS tunnel URL via beacon
-      const lanSnap = await gmJson(`${DEFAULT_SYNC_URL}/sync/state?${qs}`, 'GET', null, 1500);
+      const lanSnap = await gmJson(buildSyncStateUrl(DEFAULT_SYNC_URL, running, sess.waitingDeficitResume, bPoll), 'GET', null, 1500);
       if (lanSnap && lanSnap.ok) {
         cfg.syncUrl = DEFAULT_SYNC_URL;
         saveState();
@@ -1621,7 +1661,7 @@
       }
       const pubUrl = await discoverPublicUrl(rm);
       if (pubUrl) {
-        const pubSnap = await gmJson(`${pubUrl}/sync/state?${qs}`, 'GET', null, 4000);
+        const pubSnap = await gmJson(buildSyncStateUrl(pubUrl, running, sess.waitingDeficitResume, bPoll), 'GET', null, 4000);
         if (pubSnap && pubSnap.ok) {
           cfg.syncUrl = pubUrl;
           saveState();
@@ -1642,7 +1682,7 @@
     try {
       const tOut = cfg.syncUrl.startsWith('https://') ? 4000 : 2500;
       const bPoll = captureLocalBalances();
-      const snap = await gmJson(`${cfg.syncUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}&running=${running ? '1' : '0'}&wait_def=${sess.waitingDeficitResume ? '1' : '0'}&balance=${encodeURIComponent(bPoll.live)}&start_bal=${encodeURIComponent(bPoll.start)}`, 'GET', null, tOut);
+      const snap = await gmJson(buildSyncStateUrl(cfg.syncUrl, running, sess.waitingDeficitResume, bPoll), 'GET', null, tOut);
       // While running, background poller checks stop_reason & device badge only; loop() mutates tier/step sequentially
       if (applyUniversalSnapshot(snap, !running)) render();
       else if (syncErrStreak >= 3) tryAutoReconnectSync();
@@ -1659,7 +1699,7 @@
     if (cfg.syncUrl) {
       const tOut = cfg.syncUrl.startsWith('https://') ? 4000 : 2500;
       const bPoll = captureLocalBalances();
-      const snap = await gmJson(`${cfg.syncUrl}/sync/state?room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}&running=${running ? '1' : '0'}&wait_def=${sess.waitingDeficitResume ? '1' : '0'}&balance=${encodeURIComponent(bPoll.live)}&start_bal=${encodeURIComponent(bPoll.start)}`, 'GET', null, tOut);
+      const snap = await gmJson(buildSyncStateUrl(cfg.syncUrl, running, sess.waitingDeficitResume, bPoll), 'GET', null, tOut);
       if (snap && snap.ok && snap.stop_reason) {
         sess.reloadWatchdogActive = false;
         saveState();
