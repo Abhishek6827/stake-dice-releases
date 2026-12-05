@@ -1,8 +1,8 @@
 {
-  "version": "3.2.3",
-  "script_version": "3.2.3",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v3.2.3/StakeDiceOverlay.exe",
+  "version": "3.3.0",
+  "script_version": "3.3.0",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v3.3.0/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "a1d5cd0733f8e34413496119de6fda880fa47bb105f496c82b1e682416512480",
-  "notes": "v3.2.3: Display readable auto-detected Mobile model names (e.g. iPhone, Pixel 8, SM-S918B) + 1-tap Rename in Tracker instead of random mob-* codes."
+  "sha256": "06c3b3f15eea548f786cb227dc85866220fbcd814f7dc1e50d0bc13e43eacae8",
+  "notes": "v3.3.0: Hide Mobile Expand inside Tracker, responsive 5-device full Tracker height + WAIT-D bottom filtering, and Telegram All-Deficit alerts & /panel Admin Bot."
 }

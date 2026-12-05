@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      3.2.3
+// @version      3.3.0
 // @description  Clean Mobile HUD (PC-only Connect button, Host-Only Manual Sync Bet, Header Device Tracker, Host-Only Min Run, LAN/HTTPS Auto-Sync).
 // @match        *://*/*casino/games/*dice*
 // @run-at       document-idle
@@ -21,7 +21,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '3.2.3';
+  const APP_VERSION = '3.3.0';
   const MANIFEST_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_version.json';
   const SCRIPT_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js';
   const DEFAULT_SYNC_URL = 'http://192.168.31.193:18765';
@@ -411,7 +411,7 @@
 
   root.innerHTML = `
     <div id="sd-hdr" style="display:flex;justify-content:space-between;align-items:center;background:#162238;padding:6px 8px;user-select:none;flex-shrink:0;gap:4px;">
-      <span style="color:#34d399;font-weight:700;white-space:nowrap;">Stake HUD v3.2.3</span>
+      <span style="color:#34d399;font-weight:700;white-space:nowrap;">Stake HUD v3.3.0</span>
       <div style="display:flex;gap:3px;font-size:10px;">
         <button id="sd-trk" style="background:#0f766e;color:#ccfbf1;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Tracker</button>
         <button id="sd-col" style="background:#1e3a8a;color:#bfdbfe;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Collapse</button>
@@ -472,7 +472,7 @@
           </div>
         </div>
         <div id="sd-trk-summary" style="background:#111c33;border:1px solid #10b981;border-radius:6px;padding:6px;margin-bottom:5px;font-family:monospace;font-size:10px;line-height:1.45;"></div>
-        <div id="sd-trk-list" style="display:flex;flex-direction:column;gap:4px;max-height:240px;overflow-y:auto;"></div>
+        <div id="sd-trk-list" style="display:flex;flex-direction:column;gap:4px;max-height:300px;max-height:min(310px,62dvh);overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;-webkit-overflow-scrolling:touch;"></div>
       </div>
     </div>
   `;
@@ -860,11 +860,12 @@
 
   function applyCollapseLayout() {
     if (trackerMode) {
-      root.style.maxHeight = '80vh';
-      root.style.maxHeight = '80dvh';
-      $('sd-col').textContent = cfg.collapsed ? 'Expand' : 'Collapse';
+      $('sd-col').style.display = 'none';
+      root.style.maxHeight = '92vh';
+      root.style.maxHeight = '92dvh';
       return;
     }
+    $('sd-col').style.display = '';
     if (cfg.collapsed) {
       $('sd-config-wrap').style.display = 'none';
       root.style.maxHeight = '25vh';
@@ -985,7 +986,15 @@
     $('sd-trk-summary').innerHTML =
       `<span style="color:${prog >= 0 ? '#34d399' : '#f87171'};font-weight:700;">${useSync ? 'Univ' : 'Device'} Profit: ${formatNum(univP, dec)}</span> | Running: ${runCnt}/${rows.length}<br>` +
       `Goal: ${goal > 0 ? `${formatNum(prog, dec)} / ${cfg.profitGoal} (${pct.toFixed(1)}%)` : 'Off'} | Rem: ${goal > 0 ? formatNum(rem, dec) : '-'}${acctLine}`;
-    $('sd-trk-list').innerHTML = rows.map((r) => {
+    const sortedRows = [...rows].sort((a, b) => {
+      const ba = !a.online ? 2 : (a.wait_def ? 1 : 0);
+      const bb = !b.online ? 2 : (b.wait_def ? 1 : 0);
+      if (ba !== bb) return ba - bb;
+      if (Boolean(a.is_host) !== Boolean(b.is_host)) return a.is_host ? -1 : 1;
+      if (Boolean(a.running) !== Boolean(b.running)) return a.running ? -1 : 1;
+      return String(a.device_name || a.device_id || '').localeCompare(String(b.device_name || b.device_id || ''));
+    });
+    $('sd-trk-list').innerHTML = sortedRows.map((r) => {
       const did = esc(r.device_name || r.device_id || 'dev') + (r.is_host ? ' [H]' : '');
       let stLbl = 'STOP';
       let stCol = '#f87171';
@@ -1003,7 +1012,7 @@
       const trNum = Number(r.tier) || 1;
       const stBet = esc(String(r.step_bet || '').trim());
       const stepTag = `${trNum >= 2 ? `T${trNum} S${stNum}` : `S${stNum}`}${r.wait_b ? '(B)' : ''}${stBet ? ` • ${stBet}` : ''}`;
-      return `<div style="background:#0f172a;border-left:3px solid ${stCol};border-radius:4px;padding:5px 6px;font-family:monospace;font-size:10px;line-height:1.35;">` +
+      return `<div style="background:#0f172a;border-left:3px solid ${stCol};border-radius:4px;padding:4px 6px;font-family:monospace;font-size:10px;line-height:1.28;flex-shrink:0;">` +
         `<div style="display:flex;justify-content:space-between;font-weight:700;gap:4px;"><span style="color:#e2e8f0;">${did} <span style="color:#38bdf8;">[${stepTag}]</span></span><span style="color:${stCol};white-space:nowrap;">${stLbl}</span></div>` +
         `<div style="color:#94a3b8;">Bal: ${sb} → <span style="color:#fbbf24;">${lb}</span> | R:${Number(r.rounds) || 0}(${Number(r.wins) || 0}/${Number(r.losses) || 0})</div>` +
         `<div style="color:${earnedVal >= 0 ? '#34d399' : '#f87171'};font-weight:700;">Device Earned: ${dpTxt}${gpPct}</div>` +
