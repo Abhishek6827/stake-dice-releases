@@ -1,8 +1,8 @@
 {
-  "version": "3.3.0",
-  "script_version": "3.3.0",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v3.3.0/StakeDiceOverlay.exe",
+  "version": "3.4.0",
+  "script_version": "3.4.0",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v3.4.0/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "06c3b3f15eea548f786cb227dc85866220fbcd814f7dc1e50d0bc13e43eacae8",
-  "notes": "v3.3.0: Hide Mobile Expand inside Tracker, responsive 5-device full Tracker height + WAIT-D bottom filtering, and Telegram All-Deficit alerts & /panel Admin Bot."
+  "sha256": "0815ae70e07b45727c2e5c47a67285e5cc5250360ed12debce9c1d4d04c0843b",
+  "notes": "v3.4.0: Independent editable Tier 2+ Multiplier (T.Mult) on PC/Mobile + strict manual-only Sync Inputs (Host never auto-overwrites peer inputs)."
 }

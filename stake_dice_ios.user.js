@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      3.3.0
+// @version      3.4.0
 // @description  Clean Mobile HUD (PC-only Connect button, Host-Only Manual Sync Bet, Header Device Tracker, Host-Only Min Run, LAN/HTTPS Auto-Sync).
 // @match        *://*/*casino/games/*dice*
 // @run-at       document-idle
@@ -21,7 +21,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '3.3.0';
+  const APP_VERSION = '3.4.0';
   const MANIFEST_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_version.json';
   const SCRIPT_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js';
   const DEFAULT_SYNC_URL = 'http://192.168.31.193:18765';
@@ -32,6 +32,7 @@
     lossMult: '4',
     maxSteps: 10,
     maxTiers: 2,
+    tierMult: '',
     lowBet: '0.1',
     switchAfterStep: 0,
     afterMult: '2',
@@ -97,7 +98,9 @@
     if (cfg.strategy === 'tiered_recovery' || cfg.strategy === 'wait_b_trigger') {
       const t = Math.max(1, tier | 0);
       if (t === 1 && step === 1) return baseClean;
-      const effBase = base * Math.pow(mult, t - 1);
+      const rawTm = String(cfg.tierMult || '').trim();
+      const tierMult = (rawTm && parseFloat(rawTm) > 0) ? parseFloat(rawTm) : mult;
+      const effBase = base * Math.pow(tierMult, t - 1);
       return formatNum(twoPhase(effBase), dec);
     }
     if (step === 1) return baseClean;
@@ -123,6 +126,7 @@
       lossMult: RESET_DEFAULTS.lossMult,
       maxSteps: RESET_DEFAULTS.maxSteps,
       maxTiers: RESET_DEFAULTS.maxTiers,
+      tierMult: RESET_DEFAULTS.tierMult,
       lowBet: RESET_DEFAULTS.lowBet,
       switchAfterStep: RESET_DEFAULTS.switchAfterStep,
       afterMult: RESET_DEFAULTS.afterMult,
@@ -411,7 +415,7 @@
 
   root.innerHTML = `
     <div id="sd-hdr" style="display:flex;justify-content:space-between;align-items:center;background:#162238;padding:6px 8px;user-select:none;flex-shrink:0;gap:4px;">
-      <span style="color:#34d399;font-weight:700;white-space:nowrap;">Stake HUD v3.3.0</span>
+      <span style="color:#34d399;font-weight:700;white-space:nowrap;">Stake HUD v3.4.0</span>
       <div style="display:flex;gap:3px;font-size:10px;">
         <button id="sd-trk" style="background:#0f766e;color:#ccfbf1;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Tracker</button>
         <button id="sd-col" style="background:#1e3a8a;color:#bfdbfe;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Collapse</button>
@@ -442,12 +446,13 @@
           <button id="sd-sync-def" style="flex:1;background:#0f766e;color:#ccfbf1;border:0;border-radius:4px;padding:4px 8px;font-weight:700;cursor:pointer;">PC</button>
           <span id="sd-sync-st" style="color:#64748b;font-weight:700;min-width:34px;text-align:right;">Off</span>
         </div>
-        <div style="display:flex;gap:4px;margin-top:4px;align-items:center;">
-          <select id="sd-strat" style="flex:1;background:#1e293b;color:#a7f3d0;border:0;padding:4px;border-radius:4px;">
+        <div style="display:flex;gap:4px;margin-top:4px;flex-wrap:wrap;align-items:center;">
+          <select id="sd-strat" style="flex:1;min-width:130px;background:#1e293b;color:#a7f3d0;border:0;padding:4px;border-radius:4px;">
             ${Object.entries(STRATEGY_LABELS).map(([k, v]) => `<option value="${k}" ${cfg.strategy === k ? 'selected' : ''}>${v}</option>`).join('')}
           </select>
           <label id="sd-tiers-wrap" style="display:${cfg.strategy === 'tiered_recovery' || cfg.strategy === 'wait_b_trigger' ? 'flex' : 'none'};align-items:center;gap:2px;color:#fb923c;font-weight:700;">
-            Tiers <input id="sd-tiers" value="${cfg.maxTiers || 2}" style="width:32px;background:#1e293b;color:#fb923c;border:0;padding:3px;border-radius:4px;text-align:center;">
+            Tiers <input id="sd-tiers" value="${cfg.maxTiers || 2}" style="width:28px;background:#1e293b;color:#fb923c;border:0;padding:3px;border-radius:4px;text-align:center;">
+            <span style="color:#f472b6;margin-left:2px;">T.Mult</span> <input id="sd-tmult" value="${cfg.tierMult || ''}" placeholder="${cfg.lossMult || '4'}" style="width:34px;background:#1e293b;color:#f472b6;border:0;padding:3px;border-radius:4px;text-align:center;">
           </label>
           <label id="sd-low-wrap" style="display:${cfg.strategy === 'wait_b_trigger' ? 'flex' : 'none'};align-items:center;gap:2px;color:#34d399;font-weight:700;">
             Low <input id="sd-low" value="${cfg.lowBet || '0.1'}" style="width:46px;background:#1e293b;color:#34d399;border:0;padding:3px;border-radius:4px;text-align:center;">
@@ -646,6 +651,7 @@
     if (hc.loss_multiplier !== undefined) { cfg.lossMult = String(hc.loss_multiplier); $('sd-mult').value = cfg.lossMult; }
     if (hc.max_steps !== undefined) { cfg.maxSteps = Math.max(1, parseInt(hc.max_steps, 10) || 10); $('sd-steps').value = String(cfg.maxSteps); }
     if (hc.max_tiers !== undefined) { cfg.maxTiers = Math.max(1, parseInt(hc.max_tiers, 10) || 2); $('sd-tiers').value = String(cfg.maxTiers); }
+    if (hc.tier_multiplier !== undefined) { cfg.tierMult = String(hc.tier_multiplier || '').trim(); $('sd-tmult').value = cfg.tierMult; }
     if (hc.low_bet !== undefined) { cfg.lowBet = String(hc.low_bet); $('sd-low').value = cfg.lowBet; }
     if (hc.switch_after_step !== undefined) { cfg.switchAfterStep = Math.max(0, parseInt(hc.switch_after_step, 10) || 0); $('sd-swstep').value = String(cfg.switchAfterStep); }
     if (hc.after_multiplier !== undefined) { cfg.afterMult = String(hc.after_multiplier); $('sd-amult').value = cfg.afterMult; }
@@ -1088,6 +1094,8 @@
     cfg.lossMult = $('sd-mult').value.trim() || RESET_DEFAULTS.lossMult;
     cfg.maxSteps = Math.max(1, parseInt($('sd-steps').value || String(RESET_DEFAULTS.maxSteps), 10) || RESET_DEFAULTS.maxSteps);
     cfg.maxTiers = Math.max(1, Math.min(20, parseInt($('sd-tiers').value || String(RESET_DEFAULTS.maxTiers), 10) || RESET_DEFAULTS.maxTiers));
+    cfg.tierMult = String($('sd-tmult').value || '').trim();
+    $('sd-tmult').placeholder = cfg.lossMult || RESET_DEFAULTS.lossMult;
     cfg.lowBet = $('sd-low').value.trim() || RESET_DEFAULTS.lowBet;
     cfg.switchAfterStep = Math.max(0, parseInt($('sd-swstep').value || '0', 10) || 0);
     cfg.afterMult = $('sd-amult').value.trim() || RESET_DEFAULTS.afterMult;
@@ -1113,7 +1121,7 @@
     saveState();
   };
 
-  ['sd-base', 'sd-gmult', 'sd-mult', 'sd-steps', 'sd-tiers', 'sd-low', 'sd-swstep', 'sd-amult', 'sd-rel', 'sd-rwait', 'sd-int', 'sd-goal', 'sd-sl', 'sd-strat'].forEach((id) => {
+  ['sd-base', 'sd-gmult', 'sd-mult', 'sd-steps', 'sd-tiers', 'sd-tmult', 'sd-low', 'sd-swstep', 'sd-amult', 'sd-rel', 'sd-rwait', 'sd-int', 'sd-goal', 'sd-sl', 'sd-strat'].forEach((id) => {
     $(id).addEventListener('change', syncInputs);
   });
 
