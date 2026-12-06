@@ -1,8 +1,8 @@
 {
-  "version": "3.4.0",
-  "script_version": "3.4.0",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v3.4.0/StakeDiceOverlay.exe",
+  "version": "3.5.0",
+  "script_version": "3.5.0",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v3.5.0/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "0815ae70e07b45727c2e5c47a67285e5cc5250360ed12debce9c1d4d04c0843b",
-  "notes": "v3.4.0: Independent editable Tier 2+ Multiplier (T.Mult) on PC/Mobile + strict manual-only Sync Inputs (Host never auto-overwrites peer inputs)."
+  "sha256": "d129df2874516065cf8b4936cb38d798aba2c1ef3cf176abfdecb24c0fe3c8ca",
+  "notes": "v3.5.0: Added Wait-B on AA (2-Loss -> Low) strategy across PC, Mobile, and Telegram Admin Panel + cleaned duplicate Desktop EXEs."
 }
