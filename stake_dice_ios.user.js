@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      3.5.0
-// @description  Clean Mobile HUD (PC-only Connect button, Host-Only Manual Sync Bet, Header Device Tracker, Host-Only Min Run, LAN/HTTPS Auto-Sync).
+// @version      3.6.0
+// @description  Clean Mobile HUD (Room Key Gate, PC Connect, Tracker Deficit & Win%, Host-Only Manual Sync Bet, LAN/HTTPS Auto-Sync).
 // @match        *://*/*casino/games/*dice*
 // @run-at       document-idle
 // @updateURL    https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js
@@ -21,7 +21,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '3.5.0';
+  const APP_VERSION = '3.6.0';
   const MANIFEST_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_version.json';
   const SCRIPT_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js';
   const DEFAULT_SYNC_URL = 'http://192.168.31.193:18765';
@@ -451,9 +451,11 @@
             <button id="sd-noreload" type="button" style="width:100%;background:${cfg.disableLoopOnReload ? '#d97706' : '#1e293b'};color:${cfg.disableLoopOnReload ? '#ffffff' : '#fbbf24'};border:1px solid #475569;padding:4px 6px;border-radius:4px;font-weight:700;cursor:pointer;">Reload Stop: ${cfg.disableLoopOnReload ? 'ON' : 'OFF'}</button>
           </div>
         </div>
-        <div style="display:flex;gap:6px;margin-top:4px;align-items:center;">
+        <div style="display:flex;gap:4px;margin-top:4px;align-items:center;">
+          <span style="color:#94a3b8;font-weight:700;">Key</span>
+          <input id="sd-room" value="${cfg.syncRoom || 'default'}" title="Room Key (must match Host Rm)" style="width:58px;background:#1e293b;color:#fbbf24;border:1px solid #334155;border-radius:4px;padding:3px 4px;font-weight:700;" />
           <button id="sd-sync-def" style="flex:1;background:#0f766e;color:#ccfbf1;border:0;border-radius:4px;padding:4px 8px;font-weight:700;cursor:pointer;">PC</button>
-          <span id="sd-sync-st" style="color:#64748b;font-weight:700;min-width:34px;text-align:right;">Off</span>
+          <span id="sd-sync-st" style="color:#64748b;font-weight:700;min-width:40px;text-align:right;">Off</span>
         </div>
         <div style="display:flex;gap:4px;margin-top:4px;flex-wrap:wrap;align-items:center;">
           <select id="sd-strat" style="flex:1;min-width:130px;background:#1e293b;color:#a7f3d0;border:0;padding:4px;border-radius:4px;">
@@ -685,12 +687,17 @@
   function applyUniversalSnapshot(snap, allowStateMutate = true) {
     if (!snap || !snap.ok) {
       syncErrStreak += 1;
-      if (!syncOnline || syncErrStreak >= 2) {
+      const errMsg = snap && snap.error ? String(snap.error) : '';
+      const isKeyErr = errMsg.includes('Wrong room key');
+      if (!syncOnline || syncErrStreak >= 2 || isKeyErr) {
         syncOnline = false;
-        const errTxt = snap && snap.error ? ` (${String(snap.error).slice(0, 12)})` : '';
-        $('sd-sync-st').textContent = cfg.syncUrl ? 'Err' : 'Off';
+        const errTxt = errMsg ? ` (${errMsg.slice(0, 16)})` : '';
+        $('sd-sync-st').textContent = isKeyErr ? 'KeyErr' : (cfg.syncUrl ? 'Err' : 'Off');
         $('sd-sync-st').title = cfg.syncUrl ? `Sync error${errTxt}` : '';
-        $('sd-sync-st').style.color = cfg.syncUrl ? '#fb923c' : '#64748b';
+        $('sd-sync-st').style.color = isKeyErr ? '#f87171' : (cfg.syncUrl ? '#fb923c' : '#64748b');
+        if (isKeyErr && !running) {
+          $('sd-status').textContent = 'Wrong Room Key — match Host Rm!';
+        }
       }
       return false;
     }
@@ -984,6 +991,7 @@
           losses: Number(sess.localLosses || 0),
         }];
     const univP = useSync ? (parseFloat(latestSnap.universal_profit) || 0) : (Number(sess.localProfit) || 0);
+    const univD = useSync ? Math.max(0, parseFloat(latestSnap.universal_deficit) || 0) : Math.max(0, Number(sess.recoveryDeficit) || 0);
     const baseP = useSync ? (parseFloat(latestSnap.goal_baseline) || 0) : 0;
     const prog = useSync ? (univP - baseP) : (Number(sess.localGoalProfit) || 0);
     const pct = goal > 0 ? Math.max(0, Math.min(100, (prog / goal) * 100)) : 0;
@@ -1001,7 +1009,7 @@
       acctLine = `<br>Acct: ${esc(acctRow.start_balance)} → <span style="color:#fbbf24;">${esc(acctRow.balance)}</span>${netStr}`;
     }
     $('sd-trk-summary').innerHTML =
-      `<span style="color:${prog >= 0 ? '#34d399' : '#f87171'};font-weight:700;">${useSync ? 'Univ' : 'Device'} Profit: ${formatNum(univP, dec)}</span> | Running: ${runCnt}/${rows.length}<br>` +
+      `<span style="color:${prog >= 0 ? '#34d399' : '#f87171'};font-weight:700;">${useSync ? 'Univ' : 'Device'}: ${formatNum(univP, dec)}</span> | <span style="color:${univD > 0 ? '#fb923c' : '#94a3b8'};font-weight:700;">Def: ${formatNum(univD, dec)}</span> | Run: ${runCnt}/${rows.length}<br>` +
       `Goal: ${goal > 0 ? `${formatNum(prog, dec)} / ${cfg.profitGoal} (${pct.toFixed(1)}%)` : 'Off'} | Rem: ${goal > 0 ? formatNum(rem, dec) : '-'}${acctLine}`;
     const sortedRows = [...rows].sort((a, b) => {
       const ba = !a.online ? 2 : (a.wait_def ? 1 : 0);
@@ -1029,9 +1037,13 @@
       const trNum = Number(r.tier) || 1;
       const stBet = esc(String(r.step_bet || '').trim());
       const stepTag = `${trNum >= 2 ? `T${trNum} S${stNum}` : `S${stNum}`}${r.wait_b ? '(B)' : ''}${stBet ? ` • ${stBet}` : ''}`;
+      const rnds = Number(r.rounds) || 0;
+      const wins = Number(r.wins) || 0;
+      const losses = Number(r.losses) || 0;
+      const winPct = rnds > 0 ? ((wins / rnds) * 100).toFixed(1) : '0.0';
       return `<div style="background:#0f172a;border-left:3px solid ${stCol};border-radius:4px;padding:4px 6px;font-family:monospace;font-size:10px;line-height:1.28;flex-shrink:0;">` +
         `<div style="display:flex;justify-content:space-between;font-weight:700;gap:4px;"><span style="color:#e2e8f0;">${did} <span style="color:#38bdf8;">[${stepTag}]</span></span><span style="color:${stCol};white-space:nowrap;">${stLbl}</span></div>` +
-        `<div style="color:#94a3b8;">Bal: ${sb} → <span style="color:#fbbf24;">${lb}</span> | R:${Number(r.rounds) || 0}(${Number(r.wins) || 0}/${Number(r.losses) || 0})</div>` +
+        `<div style="color:#94a3b8;">Bal: ${sb} → <span style="color:#fbbf24;">${lb}</span> | R:${rnds}(${wins}/${losses}) <span style="color:#38bdf8;">W:${winPct}%</span></div>` +
         `<div style="color:${earnedVal >= 0 ? '#34d399' : '#f87171'};font-weight:700;">Device Earned: ${dpTxt}${gpPct}</div>` +
         `</div>`;
     }).join('') || '<div style="color:#64748b;">No device data yet.</div>';
@@ -1120,7 +1132,7 @@
     $('sd-low-wrap').style.display = isScoutStrat(cfg.strategy) ? 'flex' : 'none';
     cfg.precision = cfg.precision || 'auto';
     cfg.syncUrl = cleanSyncBase(cfg.syncUrl);
-    cfg.syncRoom = String(cfg.syncRoom || 'default').trim() || 'default';
+    cfg.syncRoom = String(($('sd-room') ? $('sd-room').value : cfg.syncRoom) || 'default').trim() || 'default';
     needsGameMult = true;
     saveState();
     render();
@@ -1132,16 +1144,21 @@
     saveState();
   };
 
-  ['sd-base', 'sd-gmult', 'sd-mult', 'sd-steps', 'sd-tiers', 'sd-tmult', 'sd-low', 'sd-swstep', 'sd-amult', 'sd-rel', 'sd-rwait', 'sd-int', 'sd-goal', 'sd-sl', 'sd-strat'].forEach((id) => {
+  ['sd-base', 'sd-gmult', 'sd-mult', 'sd-steps', 'sd-tiers', 'sd-tmult', 'sd-low', 'sd-swstep', 'sd-amult', 'sd-rel', 'sd-rwait', 'sd-int', 'sd-goal', 'sd-sl', 'sd-strat', 'sd-room'].forEach((id) => {
     $(id).addEventListener('change', syncInputs);
   });
 
   $('sd-sync-def').onclick = async () => {
     cfg.syncUrl = DEFAULT_SYNC_URL;
-    cfg.syncRoom = String(cfg.syncRoom || 'default').trim() || 'default';
+    cfg.syncRoom = String(($('sd-room') ? $('sd-room').value : cfg.syncRoom) || 'default').trim() || 'default';
     saveState();
     $('sd-status').textContent = 'Connecting PC (LAN / Auto-Public)...';
     const lanSnap = await gmJson(buildSyncStateUrl(DEFAULT_SYNC_URL), 'GET', null, 1500);
+    if (lanSnap && String(lanSnap.error || '').includes('Wrong room key')) {
+      applyUniversalSnapshot(lanSnap, false);
+      $('sd-status').textContent = `Wrong Room Key "${cfg.syncRoom}" — match Host Rm!`;
+      return;
+    }
     if (applyUniversalSnapshot(lanSnap, !running)) {
       render();
       $('sd-status').textContent = `Connected PC LAN (${syncDevs}d)!`;
@@ -1750,6 +1767,10 @@
       const bPoll = captureLocalBalances();
       // Try fast LAN first, then discover latest PC1 Public HTTPS tunnel URL via beacon
       const lanSnap = await gmJson(buildSyncStateUrl(DEFAULT_SYNC_URL, running, sess.waitingDeficitResume, bPoll), 'GET', null, 1500);
+      if (lanSnap && String(lanSnap.error || '').includes('Wrong room key')) {
+        applyUniversalSnapshot(lanSnap, false);
+        return;
+      }
       if (lanSnap && lanSnap.ok) {
         cfg.syncUrl = DEFAULT_SYNC_URL;
         saveState();
@@ -1783,7 +1804,7 @@
       const snap = await gmJson(buildSyncStateUrl(cfg.syncUrl, running, sess.waitingDeficitResume, bPoll), 'GET', null, tOut);
       // While running, background poller checks stop_reason & device badge only; loop() mutates tier/step sequentially
       if (applyUniversalSnapshot(snap, !running)) render();
-      else if (syncErrStreak >= 3) tryAutoReconnectSync();
+      else if (syncErrStreak >= 3 && (!snap || !String(snap.error || '').includes('Wrong room key'))) tryAutoReconnectSync();
     } finally {
       syncPollBusy = false;
     }
