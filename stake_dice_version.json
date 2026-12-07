@@ -1,8 +1,8 @@
 {
-  "version": "3.6.0",
-  "script_version": "3.6.0",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v3.6.0/StakeDiceOverlay.exe",
+  "version": "3.7.0",
+  "script_version": "3.7.0",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v3.7.0/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "b0985f602fbdc4f625abd589a40cde46457bd609696a50cfa9077ce1e9ed6a51",
-  "notes": "v3.6.0: Room Key join gate (Host Rm = Key + Key input in Mobile HUD), live Universal Deficit in PC & Mobile Trackers, and per-device Win% in PC/Mobile/Telegram Trackers."
+  "sha256": "2be4d14b01a1f2f11ece4b67201649073ccdc94f9964ce05c71704b91edf50a1",
+  "notes": "v3.7.0: Added dedicated Recovery Device role (REC-WAIT standby on Deficit=0, auto-wake Tier 1 Step 1 when Deficit>0, parallel normal devices continue running, resets to REC-WAIT when Deficit clears) across PC, Mobile, and Telegram."
 }

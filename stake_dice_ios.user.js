@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      3.6.0
-// @description  Clean Mobile HUD (Room Key Gate, PC Connect, Tracker Deficit & Win%, Host-Only Manual Sync Bet, LAN/HTTPS Auto-Sync).
+// @version      3.7.0
+// @description  Clean Mobile HUD (Recovery Device Standby/Auto-Wake, Room Key Gate, PC Connect, Tracker Deficit & Win%, LAN/HTTPS Auto-Sync).
 // @match        *://*/*casino/games/*dice*
 // @run-at       document-idle
 // @updateURL    https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js
@@ -21,7 +21,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '3.6.0';
+  const APP_VERSION = '3.7.0';
   const MANIFEST_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_version.json';
   const SCRIPT_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js';
   const DEFAULT_SYNC_URL = 'http://192.168.31.193:18765';
@@ -141,6 +141,7 @@
       reloadAtStep: RESET_DEFAULTS.reloadAtStep,
       reloadWaitSec: RESET_DEFAULTS.reloadWaitSec,
       disableLoopOnReload: false,
+      isRecovery: false,
       minActiveEnabled: false,
       minActiveDevices: 2,
       collapsed: false,
@@ -227,6 +228,7 @@
       lastCmdSeq: -1,
       autoResumeAfterReload: false,
       waitingDeficitResume: false,
+      recArmed: false,
       deficitWaitSeq: 0,
       deficitWakeSeq: 0,
       lastDeficitClearedSeq: 0,
@@ -453,9 +455,12 @@
         </div>
         <div style="display:flex;gap:4px;margin-top:4px;align-items:center;">
           <span style="color:#94a3b8;font-weight:700;">Key</span>
-          <input id="sd-room" value="${cfg.syncRoom || 'default'}" title="Room Key (must match Host Rm)" style="width:58px;background:#1e293b;color:#fbbf24;border:1px solid #334155;border-radius:4px;padding:3px 4px;font-weight:700;" />
+          <input id="sd-room" value="${cfg.syncRoom || 'default'}" title="Room Key (must match Host Rm)" style="width:52px;background:#1e293b;color:#fbbf24;border:1px solid #334155;border-radius:4px;padding:3px 4px;font-weight:700;" />
+          <label title="Recovery Device (Standby on Deficit=0, Auto-Wake Tier 1 when Deficit>0)" style="display:flex;align-items:center;gap:2px;color:#f472b6;font-weight:700;cursor:pointer;white-space:nowrap;">
+            <input id="sd-rec" type="checkbox" ${cfg.isRecovery ? 'checked' : ''} style="margin:0;accent-color:#ec4899;" /> Rec
+          </label>
           <button id="sd-sync-def" style="flex:1;background:#0f766e;color:#ccfbf1;border:0;border-radius:4px;padding:4px 8px;font-weight:700;cursor:pointer;">PC</button>
-          <span id="sd-sync-st" style="color:#64748b;font-weight:700;min-width:40px;text-align:right;">Off</span>
+          <span id="sd-sync-st" style="color:#64748b;font-weight:700;min-width:36px;text-align:right;">Off</span>
         </div>
         <div style="display:flex;gap:4px;margin-top:4px;flex-wrap:wrap;align-items:center;">
           <select id="sd-strat" style="flex:1;min-width:130px;background:#1e293b;color:#a7f3d0;border:0;padding:4px;border-radius:4px;">
@@ -734,17 +739,19 @@
       sess.lastCmdSeq = cmdSeq;
       if (remCmd === 'STOP') {
         sess.waitingDeficitResume = false;
+        sess.recArmed = false;
         sess.reloadWatchdogActive = false;
         sess.autoResumeAfterReload = false;
         if (running) running = false;
+        refreshStartBtn();
         $('sd-status').textContent = 'Stopped by Host Remote STOP';
         saveState();
         if (trackerMode) renderTracker();
         return true;
       }
       saveState();
-      if (remCmd === 'START' && !running && !starting) {
-        startLoop();
+      if (remCmd === 'START' && !running && !starting && !sess.recArmed) {
+        $('sd-start').click();
         return true;
       }
       if (remCmd === 'RELOAD_ALL') {
@@ -812,13 +819,16 @@
             sess.waitingDeficitResume = false;
             sess.reloadWatchdogActive = false;
             if (fifoWake) sess.deficitWakeSeq = wakeSeq;
-            sess.tier = 1;
-            sess.currentStep = 1;
-            sess.waitingForB = false;
-            sess.aaLossStreak = 0;
-            sess.tierLossAccum = 0;
+            resetToTier1Step1();
             if (defCleared) sess.recoveryDeficit = 0;
             saveState();
+            if (defCleared && cfg.isRecovery) {
+              sess.recArmed = true;
+              refreshStartBtn();
+              $('sd-status').textContent = 'Universal Deficit = 0! Back to REC-WAIT standby';
+              if (trackerMode) renderTracker();
+              return true;
+            }
             triggerDeficitResume = true;
             triggerResumeMsg = defCleared
               ? 'Universal Deficit = 0! Auto-resuming Tier 1 Step 1...'
@@ -827,12 +837,22 @@
         }
       }
     }
+    const liveDefNow = parseFloat(snap.universal_deficit) || 0;
     if (running && snap.stop_reason) {
       running = false;
       sess.waitingDeficitResume = false;
+      sess.recArmed = false;
       sess.reloadWatchdogActive = false;
+      refreshStartBtn();
       saveState();
       $('sd-status').textContent = String(snap.stop_reason);
+    } else if (running && cfg.isRecovery && liveDefNow <= 0) {
+      enterRecWaitStandby('Universal Deficit = 0! Back to REC-WAIT standby');
+      return true;
+    } else if (!running && !starting && cfg.isRecovery && sess.recArmed && !sess.waitingDeficitResume && !snap.stop_reason && liveDefNow > 0) {
+      resetToTier1Step1();
+      triggerDeficitResume = true;
+      triggerResumeMsg = 'Deficit > 0! Recovery Auto-Started (Tier 1 Step 1)...';
     }
     if (triggerDeficitResume && !starting) {
       $('sd-status').textContent = triggerResumeMsg;
@@ -840,6 +860,48 @@
     }
     if (trackerMode) renderTracker();
     return true;
+  }
+
+  function resetToTier1Step1() {
+    sess.tier = 1;
+    sess.currentStep = 1;
+    sess.waitingForB = false;
+    sess.aaLossStreak = 0;
+    sess.tierLossAccum = 0;
+  }
+
+  function isRecWaitState() {
+    return Boolean(cfg.isRecovery && sess.recArmed && !running && !sess.waitingDeficitResume);
+  }
+
+  function refreshStartBtn() {
+    if (running) {
+      $('sd-start').textContent = '⏹ STOP';
+      $('sd-start').style.background = '#dc2626';
+    } else if (isRecWaitState()) {
+      $('sd-start').textContent = '⏸ REC-WAIT';
+      $('sd-start').style.background = '#b45309';
+    } else {
+      $('sd-start').textContent = '▶ START';
+      $('sd-start').style.background = '#059669';
+    }
+  }
+
+  function enterRecWaitStandby(msg = 'Universal Deficit = 0! Recovery Standby (REC-WAIT)') {
+    running = false;
+    sess.waitingDeficitResume = false;
+    sess.reloadWatchdogActive = false;
+    sess.autoResumeAfterReload = false;
+    sess.recArmed = true;
+    resetToTier1Step1();
+    refreshStartBtn();
+    $('sd-status').textContent = msg;
+    saveState();
+    if (trackerMode) renderTracker();
+    if (cfg.syncUrl) {
+      const bRec = captureLocalBalances();
+      gmJson(buildSyncStateUrl(cfg.syncUrl, false, false, bRec), 'GET', null, 2000);
+    }
   }
 
   function isNewerVer(remote, local) {
@@ -954,9 +1016,12 @@
   function buildSyncStateUrl(baseUrl, runFlag = null, waitDefFlag = null, bInfo = null) {
     const b = bInfo || captureLocalBalances();
     const m = getLocalStepMeta();
+    const isRec = Boolean(cfg.isRecovery);
+    const isRWait = isRecWaitState();
     let qs = `room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}&device_name=${encodeURIComponent(getDeviceDisplayName())}`;
     if (runFlag !== null) qs += `&running=${runFlag ? '1' : '0'}`;
     if (waitDefFlag !== null) qs += `&wait_def=${waitDefFlag ? '1' : '0'}`;
+    qs += `&is_recovery=${isRec ? '1' : '0'}&rec_wait=${isRWait ? '1' : '0'}`;
     qs += `&balance=${encodeURIComponent(b.live)}&start_bal=${encodeURIComponent(b.start)}`;
     qs += `&step=${m.step}&tier=${m.tier}&step_bet=${encodeURIComponent(m.step_bet)}&wait_b=${m.wait_b ? '1' : '0'}`;
     return `${String(baseUrl || '').replace(/\/+$/, '')}/sync/state?${qs}`;
@@ -975,6 +1040,8 @@
           device_id: deviceId,
           device_name: getDeviceDisplayName(),
           is_host: false,
+          is_recovery: Boolean(cfg.isRecovery),
+          rec_wait: isRecWaitState(),
           online: true,
           running,
           wait_def: Boolean(sess.waitingDeficitResume),
@@ -1020,12 +1087,13 @@
       return String(a.device_name || a.device_id || '').localeCompare(String(b.device_name || b.device_id || ''));
     });
     $('sd-trk-list').innerHTML = sortedRows.map((r) => {
-      const did = esc(r.device_name || r.device_id || 'dev') + (r.is_host ? ' [H]' : '');
+      const did = esc(r.device_name || r.device_id || 'dev') + (r.is_host ? ' [H]' : '') + (r.is_recovery ? ' [REC]' : '');
       let stLbl = 'STOP';
       let stCol = '#f87171';
       if (!r.online) { stLbl = 'OFF'; stCol = '#64748b'; }
       else if (r.running) { stLbl = 'RUN'; stCol = '#34d399'; }
       else if (r.wait_def) { stLbl = 'WAIT-D'; stCol = '#fb923c'; }
+      else if (r.rec_wait) { stLbl = 'REC-WAIT'; stCol = '#fbbf24'; }
       const sb = esc(r.start_balance || '-');
       const lb = esc(r.balance || '-');
       const dp = parseFloat(r.profit) || 0;
@@ -1131,6 +1199,11 @@
     $('sd-tiers-wrap').style.display = isTieredStrat(cfg.strategy) ? 'flex' : 'none';
     $('sd-low-wrap').style.display = isScoutStrat(cfg.strategy) ? 'flex' : 'none';
     cfg.precision = cfg.precision || 'auto';
+    cfg.isRecovery = $('sd-rec') ? Boolean($('sd-rec').checked) : Boolean(cfg.isRecovery);
+    if (!cfg.isRecovery) {
+      sess.recArmed = false;
+      refreshStartBtn();
+    }
     cfg.syncUrl = cleanSyncBase(cfg.syncUrl);
     cfg.syncRoom = String(($('sd-room') ? $('sd-room').value : cfg.syncRoom) || 'default').trim() || 'default';
     needsGameMult = true;
@@ -1147,6 +1220,15 @@
   ['sd-base', 'sd-gmult', 'sd-mult', 'sd-steps', 'sd-tiers', 'sd-tmult', 'sd-low', 'sd-swstep', 'sd-amult', 'sd-rel', 'sd-rwait', 'sd-int', 'sd-goal', 'sd-sl', 'sd-strat', 'sd-room'].forEach((id) => {
     $(id).addEventListener('change', syncInputs);
   });
+  if ($('sd-rec')) {
+    $('sd-rec').addEventListener('change', () => {
+      syncInputs();
+      if (cfg.syncUrl) {
+        const bRec = captureLocalBalances();
+        gmJson(buildSyncStateUrl(cfg.syncUrl, running, sess.waitingDeficitResume, bRec), 'GET', null, 2000);
+      }
+    });
+  }
 
   $('sd-sync-def').onclick = async () => {
     cfg.syncUrl = DEFAULT_SYNC_URL;
@@ -1276,8 +1358,9 @@
       startBalance: resetBal, liveBalance: resetBal,
       localProfit: 0, localGoalProfit: 0, localRounds: 0, localWins: 0, localLosses: 0,
       stepHits: {},
-      autoResumeAfterReload: false, waitingDeficitResume: false, reloadWatchdogActive: false,
+      autoResumeAfterReload: false, waitingDeficitResume: false, recArmed: false, reloadWatchdogActive: false,
     });
+    refreshStartBtn();
     saveState();
     render();
     if (cfg.syncUrl) {
@@ -1331,7 +1414,7 @@
         needsGameMult = false;
       }
 
-      if (sess.tier >= 2 && cfg.syncUrl) {
+      if ((sess.tier >= 2 || cfg.isRecovery) && cfg.syncUrl) {
         $('sd-status').textContent = 'Checking LAN Universal Deficit (5s)...';
         const snapPre = await gmJson(buildSyncStateUrl(cfg.syncUrl), 'GET', null, 5000);
         const oldT = sess.tier;
@@ -1430,6 +1513,7 @@
           else if (cfg.strategy === 'dalembert') sess.currentStep = Math.max(1, played - 1);
           else if (cfg.strategy === 'paroli') sess.currentStep = played >= cfg.maxSteps ? 1 : played + 1;
           else sess.currentStep = 1;
+          if (!isTieredStrat(cfg.strategy) && cfg.isRecovery) deficitDelta = cleanFloat(-winProfit);
         } else {
           sess.losses += 1;
           sess.localLosses = (Number(sess.localLosses) || 0) + 1;
@@ -1472,6 +1556,7 @@
             }
           } else {
             sess.currentStep = played >= cfg.maxSteps ? 1 : played + 1;
+            if (cfg.isRecovery) deficitDelta = cleanFloat(stake);
           }
         }
       }
@@ -1503,6 +1588,7 @@
           balance: bEv.live,
           start_balance: bEv.start,
           is_host: false,
+          is_recovery: Boolean(cfg.isRecovery),
           step: mEv.step,
           tier: mEv.tier,
           step_bet: mEv.step_bet,
@@ -1511,7 +1597,7 @@
           stop_loss: cfg.stopLoss || '0',
           decimals: dec,
         };
-        if (hitMaxTierStop || sess.tier >= 2) {
+        if (hitMaxTierStop || sess.tier >= 2 || cfg.isRecovery) {
           let snap = await gmJson(`${cfg.syncUrl}/sync/event`, 'POST', evPayload, 2500);
           if ((!snap || !snap.ok) && hitMaxTierStop) {
             await new Promise((r) => setTimeout(r, 350));
@@ -1520,14 +1606,19 @@
           if (snap && snap.ok) {
             eventClrSeq = Number(snap.deficit_cleared_seq) || 0;
             eventStopReason = String(snap.stop_reason || '');
+            const uDefEv = parseFloat(snap.universal_deficit) || 0;
             if (hitMaxTierStop) {
               // Anchor wait sequences BEFORE arming waitingDeficitResume & calling applyUniversalSnapshot
               sess.deficitWaitSeq = eventClrSeq;
               sess.deficitWakeSeq = Math.max(Number(sess.deficitWakeSeq) || 0, Number(snap.wake_seq) || 0);
-              const uDefNow = parseFloat(snap.universal_deficit) || 0;
-              if (!eventStopReason && uDefNow > 0) {
+              if (!eventStopReason && uDefEv > 0) {
                 sess.waitingDeficitResume = true;
               }
+            } else if (cfg.isRecovery && !eventStopReason && uDefEv <= 0) {
+              applyUniversalSnapshot(snap, true);
+              enterRecWaitStandby('Universal Deficit = 0! Back to REC-WAIT standby');
+              roundInFlight = false;
+              break;
             }
           } else if (hitMaxTierStop) {
             sess.waitingDeficitResume = false;
@@ -1587,8 +1678,7 @@
       sess.activeSeconds += (Date.now() - runStartedAt) / 1000;
       runStartedAt = null;
     }
-    $('sd-start').textContent = '▶ START';
-    $('sd-start').style.background = '#059669';
+    refreshStartBtn();
     saveState();
     render();
   }
@@ -1744,9 +1834,9 @@
       running = false;
       sess.autoResumeAfterReload = false;
       sess.waitingDeficitResume = false;
+      sess.recArmed = false;
       sess.reloadWatchdogActive = false;
-      $('sd-start').textContent = '▶ START';
-      $('sd-start').style.background = '#059669';
+      refreshStartBtn();
       $('sd-status').textContent = 'Stopped';
       saveState();
       if (trackerMode) renderTracker();
@@ -1755,6 +1845,29 @@
         gmJson(buildSyncStateUrl(cfg.syncUrl, false, false, bStop), 'GET', null, 2000);
       }
       return;
+    }
+    if (cfg.isRecovery && sess.recArmed && !sess.waitingDeficitResume) {
+      sess.recArmed = false;
+      sess.autoResumeAfterReload = false;
+      refreshStartBtn();
+      $('sd-status').textContent = 'Recovery Standby stopped';
+      saveState();
+      if (trackerMode) renderTracker();
+      if (cfg.syncUrl) {
+        const bStop = captureLocalBalances();
+        gmJson(buildSyncStateUrl(cfg.syncUrl, false, false, bStop), 'GET', null, 2000);
+      }
+      return;
+    }
+    if (cfg.isRecovery) {
+      sess.recArmed = true;
+      const curDef = (syncOnline && latestSnap && latestSnap.ok)
+        ? (parseFloat(latestSnap.universal_deficit) || 0)
+        : (Number(sess.recoveryDeficit) || 0);
+      if (curDef <= 0) {
+        enterRecWaitStandby('Recovery Standby — waiting Deficit > 0');
+        return;
+      }
     }
     startLoop();
   };
@@ -1850,6 +1963,10 @@
     refreshTrackerNow();
   }
   render();
+  refreshStartBtn();
+  if (isRecWaitState()) {
+    $('sd-status').textContent = 'Recovery Standby — waiting Deficit > 0';
+  }
 
   if (sess.autoResumeAfterReload) {
     sess.autoResumeAfterReload = false;
@@ -1868,6 +1985,14 @@
       const ok = await waitForPageReady(90000);
       if (myToken !== reloadTimerToken) return;
       if (ok && !sess.waitingDeficitResume) {
+        if (cfg.isRecovery && cfg.syncUrl) {
+          const bChk = captureLocalBalances();
+          const sChk = await gmJson(buildSyncStateUrl(cfg.syncUrl, false, false, bChk), 'GET', null, 3000);
+          if (sChk && sChk.ok && (parseFloat(sChk.universal_deficit) || 0) <= 0) {
+            enterRecWaitStandby('Universal Deficit = 0! Back to REC-WAIT standby');
+            return;
+          }
+        }
         startLoop();
       } else if (!sess.waitingDeficitResume) {
         sess.reloadWatchdogActive = !cfg.disableLoopOnReload;
