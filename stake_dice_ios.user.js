@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      3.8.0
+// @version      3.8.1
 // @description  Clean Mobile HUD (Auto-Loop Time Limit, Recovery Device Standby/Auto-Wake, Room Key Gate, Tracker Deficit & Win%, LAN/HTTPS Auto-Sync).
 // @match        *://*/*casino/games/*dice*
 // @run-at       document-idle
@@ -21,7 +21,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '3.8.0';
+  const APP_VERSION = '3.8.1';
   const MANIFEST_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_version.json';
   const SCRIPT_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js';
   const DEFAULT_SYNC_URL = 'http://192.168.31.193:18765';
@@ -458,15 +458,15 @@
           <div style="display:flex;align-items:flex-end;">
             <button id="sd-noreload" type="button" style="width:100%;background:${cfg.disableLoopOnReload ? '#d97706' : '#1e293b'};color:${cfg.disableLoopOnReload ? '#ffffff' : '#fbbf24'};border:1px solid #475569;padding:4px 6px;border-radius:4px;font-weight:700;cursor:pointer;">Reload Stop: ${cfg.disableLoopOnReload ? 'ON' : 'OFF'}</button>
           </div>
+          <div style="display:flex;align-items:flex-end;">
+            <button id="sd-rec" type="button" title="Recovery Device (Standby on Deficit=0, Auto-Wake Tier 1 when Deficit>0)" style="width:100%;background:${cfg.isRecovery ? '#db2777' : '#1e293b'};color:${cfg.isRecovery ? '#ffffff' : '#f472b6'};border:1px solid ${cfg.isRecovery ? '#f472b6' : '#475569'};padding:4px 6px;border-radius:4px;font-weight:700;cursor:pointer;">Recovery: ${cfg.isRecovery ? 'ON' : 'OFF'}</button>
+          </div>
         </div>
-        <div style="display:flex;gap:4px;margin-top:4px;align-items:center;">
+        <div style="display:flex;gap:6px;margin-top:4px;align-items:center;">
           <span style="color:#94a3b8;font-weight:700;">Key</span>
-          <input id="sd-room" value="${cfg.syncRoom || 'default'}" title="Room Key (must match Host Rm)" style="width:52px;background:#1e293b;color:#fbbf24;border:1px solid #334155;border-radius:4px;padding:3px 4px;font-weight:700;" />
-          <label title="Recovery Device (Standby on Deficit=0, Auto-Wake Tier 1 when Deficit>0)" style="display:flex;align-items:center;gap:2px;color:#f472b6;font-weight:700;cursor:pointer;white-space:nowrap;">
-            <input id="sd-rec" type="checkbox" ${cfg.isRecovery ? 'checked' : ''} style="margin:0;accent-color:#ec4899;" /> Rec
-          </label>
+          <input id="sd-room" value="${cfg.syncRoom || 'default'}" title="Room Key (must match Host Rm)" style="width:58px;background:#1e293b;color:#fbbf24;border:1px solid #334155;border-radius:4px;padding:3px 4px;font-weight:700;" />
           <button id="sd-sync-def" style="flex:1;background:#0f766e;color:#ccfbf1;border:0;border-radius:4px;padding:4px 8px;font-weight:700;cursor:pointer;">PC</button>
-          <span id="sd-sync-st" style="color:#64748b;font-weight:700;min-width:36px;text-align:right;">Off</span>
+          <span id="sd-sync-st" style="color:#64748b;font-weight:700;min-width:40px;text-align:right;">Off</span>
         </div>
         <div style="display:flex;gap:4px;margin-top:4px;flex-wrap:wrap;align-items:center;">
           <select id="sd-strat" style="flex:1;min-width:130px;background:#1e293b;color:#a7f3d0;border:0;padding:4px;border-radius:4px;">
@@ -664,6 +664,15 @@
     b.textContent = `Reload Stop: ${cfg.disableLoopOnReload ? 'ON' : 'OFF'}`;
     b.style.background = cfg.disableLoopOnReload ? '#d97706' : '#1e293b';
     b.style.color = cfg.disableLoopOnReload ? '#ffffff' : '#fbbf24';
+  }
+
+  function updateRecBtn() {
+    const b = $('sd-rec');
+    if (!b) return;
+    b.textContent = `Recovery: ${cfg.isRecovery ? 'ON' : 'OFF'}`;
+    b.style.background = cfg.isRecovery ? '#db2777' : '#1e293b';
+    b.style.color = cfg.isRecovery ? '#ffffff' : '#f472b6';
+    b.style.borderColor = cfg.isRecovery ? '#f472b6' : '#475569';
   }
 
   function applyHostConfig(hc) {
@@ -1207,11 +1216,6 @@
     $('sd-tiers-wrap').style.display = isTieredStrat(cfg.strategy) ? 'flex' : 'none';
     $('sd-low-wrap').style.display = isScoutStrat(cfg.strategy) ? 'flex' : 'none';
     cfg.precision = cfg.precision || 'auto';
-    cfg.isRecovery = $('sd-rec') ? Boolean($('sd-rec').checked) : Boolean(cfg.isRecovery);
-    if (!cfg.isRecovery) {
-      sess.recArmed = false;
-      refreshStartBtn();
-    }
     cfg.syncUrl = cleanSyncBase(cfg.syncUrl);
     cfg.syncRoom = String(($('sd-room') ? $('sd-room').value : cfg.syncRoom) || 'default').trim() || 'default';
     needsGameMult = true;
@@ -1229,13 +1233,20 @@
     $(id).addEventListener('change', syncInputs);
   });
   if ($('sd-rec')) {
-    $('sd-rec').addEventListener('change', () => {
-      syncInputs();
+    $('sd-rec').onclick = () => {
+      cfg.isRecovery = !cfg.isRecovery;
+      if (!cfg.isRecovery) {
+        sess.recArmed = false;
+        refreshStartBtn();
+      }
+      updateRecBtn();
+      saveState();
+      render();
       if (cfg.syncUrl) {
         const bRec = captureLocalBalances();
         gmJson(buildSyncStateUrl(cfg.syncUrl, running, sess.waitingDeficitResume, bRec), 'GET', null, 2000);
       }
-    });
+    };
   }
 
   $('sd-sync-def').onclick = async () => {
