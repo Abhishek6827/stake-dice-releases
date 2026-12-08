@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      3.8.3
+// @version      3.8.4
 // @description  Clean Mobile HUD (Auto-Loop Time Limit, Recovery Device Standby/Auto-Wake, Room Key Gate, Tracker Deficit & Win%, LAN/HTTPS Auto-Sync).
 // @match        *://*/*casino/games/*dice*
 // @run-at       document-idle
@@ -21,7 +21,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '3.8.3';
+  const APP_VERSION = '3.8.4';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -1297,6 +1297,7 @@
   ['sd-base', 'sd-gmult', 'sd-mult', 'sd-steps', 'sd-tiers', 'sd-tmult', 'sd-low', 'sd-swstep', 'sd-amult', 'sd-rel', 'sd-rwait', 'sd-time', 'sd-int', 'sd-goal', 'sd-sl', 'sd-strat', 'sd-room'].forEach((id) => {
     $(id).addEventListener('change', syncInputs);
   });
+  if ($('sd-time')) $('sd-time').addEventListener('input', syncInputs);
   if ($('sd-rec')) {
     $('sd-rec').onclick = () => {
       cfg.isRecovery = !cfg.isRecovery;
@@ -1705,6 +1706,10 @@
       }
 
       if (hitMaxTierStop) {
+        if (runStartedAt) {
+          sess.activeSeconds += (Date.now() - runStartedAt) / 1000;
+          runStartedAt = null;
+        }
         running = false;
         sess.reloadWatchdogActive = false;
         sess.autoResumeAfterReload = false;
@@ -1783,9 +1788,10 @@
       if (hitMaxTierStop && sess.waitingDeficitResume) {
         $('sd-status').textContent = `STOPPED: Max Tier ${sess.tier} Step ${cfg.maxSteps} — Reloading into WAIT-D...`;
         roundInFlight = false;
-        saveSession();
-        setTimeout(() => location.reload(), 300);
-        break;
+        saveState();
+        await bgSleep(250);
+        location.reload();
+        return;
       }
       if (!isScoutRound && !hitMaxTierStop && (!cfg.syncUrl || !syncHandledStop)) {
         const goal = parseFloat(cfg.profitGoal) || 0;
