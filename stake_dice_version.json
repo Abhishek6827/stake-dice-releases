@@ -1,8 +1,8 @@
 {
-  "version": "3.8.4",
-  "script_version": "3.8.4",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v3.8.4/StakeDiceOverlay.exe",
+  "version": "3.9.0",
+  "script_version": "3.9.0",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v3.9.0/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "b353a6d9369e2693d1d37b6c9ed508e56458e922cedb3dbaa38cc40de47a92d4",
-  "notes": "v3.8.4: Fixed mobile deficit-hit reload crash (saveSession -> saveState), preserved timer_elapsed on deficit hit, live input clearing for Time(m), and completely hides Tracker TIMER column when no timer is allotted."
+  "sha256": "719ac5a9d2e27fb450c5c5842d15b0d57e05dce19399f37c6f49720bb283dee3",
+  "notes": "v3.9.0: Added Host-synced Roulette (2-Dozen) mode alongside Dice across PC Host & Userscript — 3-dozen clean-screen Base scout, top-first 2-dozen selection, 2-step pair hold/switch, 0-repeat with loss & Deficit counting."
 }
