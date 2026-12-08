@@ -1,8 +1,8 @@
 {
-  "version": "3.9.4",
-  "script_version": "3.9.4",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v3.9.4/StakeDiceOverlay.exe",
+  "version": "3.9.5",
+  "script_version": "3.9.5",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v3.9.5/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "f9d52af35c5ab70e142e72631d6f3388c65586cee06a13a5de5eb869bc339373",
-  "notes": "v3.9.4: Enforce Roulette Rule 1 — 3-Dozen Base scout runs ONLY when starting with 0 results on screen until >=3 results & >=2 distinct dozens appear; non-empty screens never place 3-Dozen bets."
+  "sha256": "24139778d77ecf85f9c6d33e4b8dfa0f9b325d950c461f719ef5b451bf8c60d8",
+  "notes": "v3.9.5: Remove <2 dozens stop restriction in Roulette — 3-Dozen scout runs strictly at 0 results; non-empty screens and single-dozen winning streaks keep betting 2 dozens without stopping."
 }
