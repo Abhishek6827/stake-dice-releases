@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      3.9.0
+// @version      3.9.1
 // @description  Clean Mobile HUD (Auto-Loop Time Limit, Recovery Device Standby/Auto-Wake, Room Key Gate, Tracker Deficit & Win%, LAN/HTTPS Auto-Sync).
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
@@ -22,7 +22,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '3.9.0';
+  const APP_VERSION = '3.9.1';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -163,6 +163,13 @@
     return s === 'wait_b_trigger' || s === 'wait_b_aa';
   }
 
+  function isEffectiveTiered(c = cfg) {
+    return normalizeGameMode(c.gameMode) === 'roulette' || isTieredStrat(c.strategy);
+  }
+  function isEffectiveScout(c = cfg) {
+    return normalizeGameMode(c.gameMode) !== 'roulette' && isScoutStrat(c.strategy);
+  }
+
   function fib(n) {
     let a = 1, b = 1;
     for (let i = 1; i < n; i++) [a, b] = [b, a + b];
@@ -207,7 +214,7 @@
       return effBase * Math.pow(mult, step - 1);
     }
 
-    if (isTieredStrat(cfg.strategy)) {
+    if (isEffectiveTiered(cfg)) {
       const t = Math.max(1, tier | 0);
       if (t === 1 && step === 1) return baseClean;
       const rawTm = String(cfg.tierMult || '').trim();
@@ -428,29 +435,80 @@
 
   function parseCurrencyNumber(raw) {
     const cleaned = String(raw || '').replace(/,/g, '');
-    const m = cleaned.match(/[0-9]+(?:\.[0-9]+)?/);
+    const m = cleaned.match(/[0-9]+(?:\.[0-9]+)?(?:e[+-]?[0-9]+)?/i);
     if (!m) return NaN;
     const v = parseFloat(m[0]);
     return Number.isFinite(v) ? v : NaN;
   }
 
-  async function detectBaseChipUnit() {
-    const chipRack = document.querySelector('[data-testid="chip-select"]');
-    const chip1 = document.querySelector('button[data-testid="chip-select-1"]');
-    if (chip1 && !chip1.disabled && chip1.getAttribute('data-selected') !== 'true') {
-      chip1.click();
-      await bgSleep(30);
+  function parseChipLabelMult(raw) {
+    const txt = String(raw || '').trim().toUpperCase();
+    const m = txt.match(/^([0-9]+(?:\.[0-9]+)?)\s*([KMB])?$/);
+    if (!m) return 0;
+    const base = parseFloat(m[1]);
+    if (!Number.isFinite(base) || base <= 0) return 0;
+    const suf = m[2] || '';
+    const factor = suf === 'K' ? 1000 : (suf === 'M' ? 1000000 : (suf === 'B' ? 1000000000 : 1));
+    return Math.round(base * factor);
+  }
+
+  function getRouletteChips() {
+    const rack = document.querySelector('[data-testid="chip-select"]');
+    const rawBtns = rack
+      ? Array.from(rack.querySelectorAll('button'))
+      : Array.from(document.querySelectorAll('button[data-testid^="chip-select-"]'));
+    const chips = [];
+    for (const btn of rawBtns) {
+      if (root.contains(btn)) continue;
+      const tid = String(btn.getAttribute('data-testid') || '');
+      let mult = parseChipLabelMult(btn.textContent);
+      if (mult <= 0 && tid.startsWith('chip-select-')) {
+        const suffix = tid.slice('chip-select-'.length);
+        const parsedTid = parseChipLabelMult(suffix);
+        if (parsedTid > 0) mult = parsedTid;
+        else if (/1e[-+]?\d+/i.test(suffix)) mult = 1;
+      }
+      if (mult > 0) {
+        const isDis = Boolean(btn.disabled || btn.getAttribute('disabled') !== null || btn.getAttribute('aria-disabled') === 'true');
+        chips.push({ mult, btn, disabled: isDis });
+      }
     }
-    const mults = [1, 10, 100, 1000, 10000, 100000];
-    let selMult = 1;
-    for (const m of mults) {
-      const b = document.querySelector(`button[data-testid="chip-select-${m}"]`);
-      if (b && b.getAttribute('data-selected') === 'true') { selMult = m; break; }
+    chips.sort((a, b) => b.mult - a.mult);
+    return chips;
+  }
+
+  function readChipValueDisplay() {
+    const rack = document.querySelector('[data-testid="chip-select"]');
+    const scopes = [];
+    if (rack && rack.parentElement) scopes.push(rack.parentElement);
+    if (rack && rack.parentElement && rack.parentElement.parentElement) scopes.push(rack.parentElement.parentElement);
+    for (const sc of scopes) {
+      const candidates = Array.from(sc.querySelectorAll('div, span')).filter((el) => !rack.contains(el) && /chip\s*value/i.test(el.textContent || ''));
+      // Pick the tightest element containing "Chip Value" and a numeric readout
+      candidates.sort((a, b) => (a.textContent || '').length - (b.textContent || '').length);
+      for (const el of candidates) {
+        const cleaned = String(el.textContent || '').replace(/chip\s*value/ig, '').trim();
+        const v = parseCurrencyNumber(cleaned);
+        if (Number.isFinite(v) && v > 0) return v;
+      }
     }
-    if (chipRack && chipRack.parentElement) {
-      const lbl = chipRack.parentElement.querySelector('div.labelContent, [class*="labelContent"]') || chipRack.parentElement;
-      const val = parseCurrencyNumber(lbl ? lbl.textContent : '');
-      if (Number.isFinite(val) && val > 0) return val / selMult;
+    return NaN;
+  }
+
+  async function detectBaseChipUnit(chips) {
+    const sortedAsc = [...chips].sort((a, b) => a.mult - b.mult);
+    const enabledSmallest = sortedAsc.find((c) => !c.disabled) || sortedAsc[0];
+    if (enabledSmallest && !enabledSmallest.disabled && enabledSmallest.btn.getAttribute('data-selected') !== 'true') {
+      enabledSmallest.btn.click();
+      for (let i = 0; i < 6; i++) {
+        await bgSleep(30);
+        if (enabledSmallest.btn.getAttribute('data-selected') === 'true') break;
+      }
+    }
+    const sel = chips.find((c) => c.btn.getAttribute('data-selected') === 'true') || enabledSmallest;
+    const val = readChipValueDisplay();
+    if (Number.isFinite(val) && val > 0 && sel && sel.mult > 0) {
+      return val / sel.mult;
     }
     const dec = resolveDecimals(cfg.basePrice, cfg.precision);
     return dec > 0 ? Math.pow(10, -dec) : 1;
@@ -464,37 +522,48 @@
       clearBtn.click();
       await bgSleep(70);
     }
-    const chipUnit = await detectBaseChipUnit();
+    const chips = getRouletteChips();
+    if (!chips.length) {
+      return { ok: false, err: 'Chip buttons missing inside chip-select' };
+    }
+    const chipUnit = await detectBaseChipUnit(chips);
     const targetUnits = Math.round(perDozenAmt / chipUnit);
     if (!Number.isFinite(targetUnits) || targetUnits <= 0) {
-      return { ok: false, err: `Bet < 1 chip (${chipUnit})` };
+      return { ok: false, err: `Bet ${perDozenAmt} < 1 chip (${chipUnit})` };
     }
     const dozBtns = dozens.map((d) => findRouletteDozenBtn(d));
     if (dozBtns.some((b) => !b)) {
       return { ok: false, err: 'Roulette dozen buttons missing' };
     }
-    const denoms = [100000, 10000, 1000, 100, 10, 1];
     for (let attempt = 0; attempt < 2; attempt++) {
+      const liveChips = getRouletteChips();
       let rem = targetUnits;
       let totalClicks = 0;
       const plan = [];
-      for (const m of denoms) {
-        const cBtn = document.querySelector(`button[data-testid="chip-select-${m}"]`);
-        if (!cBtn || cBtn.disabled) continue;
-        const cnt = Math.floor(rem / m);
+      for (const ch of liveChips) {
+        if (ch.disabled) continue;
+        const cnt = Math.floor(rem / ch.mult);
         if (cnt > 0) {
-          plan.push({ m, cnt, cBtn });
-          rem -= cnt * m;
+          plan.push({ m: ch.mult, cnt, cBtn: ch.btn });
+          rem -= cnt * ch.mult;
           totalClicks += cnt * dozBtns.length;
         }
       }
-      if (rem > 0 || totalClicks > 250) {
-        return { ok: false, err: rem > 0 ? 'Insufficient chip denoms' : `Too many chip clicks (${totalClicks})` };
+      if (rem > 0) {
+        const minEn = [...liveChips].reverse().find((c) => !c.disabled);
+        const minAll = liveChips[liveChips.length - 1];
+        const why = !minEn
+          ? `All chips disabled (min=${minAll ? minAll.mult : '?'}, unit=${chipUnit})`
+          : `Units=${targetUnits}, minChip=${minEn.mult}, rem=${rem}`;
+        return { ok: false, err: `Insufficient chip denoms (${why})` };
+      }
+      if (totalClicks > 250) {
+        return { ok: false, err: `Too many chip clicks (${totalClicks})` };
       }
       for (const item of plan) {
         if (item.cBtn.getAttribute('data-selected') !== 'true') {
           item.cBtn.click();
-          await bgSleep(25);
+          await bgSleep(30);
         }
         for (let k = 0; k < item.cnt; k++) {
           for (const db of dozBtns) db.click();
@@ -669,7 +738,7 @@
       <div id="sd-config-wrap">
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;">
           <label>Base <input id="sd-base" value="${cfg.basePrice}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:3px;border-radius:4px;"></label>
-          <label>Game Mult <input id="sd-gmult" value="${cfg.gameMult}" style="width:100%;background:#1e293b;color:#67e8f9;border:0;padding:3px;border-radius:4px;"></label>
+          <label id="sd-gmult-wrap" style="display:${isRouletteActive() ? 'none' : ''};">Game Mult <input id="sd-gmult" value="${cfg.gameMult}" style="width:100%;background:#1e293b;color:#67e8f9;border:0;padding:3px;border-radius:4px;"></label>
           <label>Loss Mult <input id="sd-mult" value="${cfg.lossMult}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:3px;border-radius:4px;"></label>
           <label>Max Steps <input id="sd-steps" value="${cfg.maxSteps}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:3px;border-radius:4px;"></label>
           <label>Switch @ Step <input id="sd-swstep" value="${cfg.switchAfterStep}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:3px;border-radius:4px;"></label>
@@ -700,14 +769,14 @@
           <span id="sd-sync-st" style="color:#64748b;font-weight:700;min-width:40px;text-align:right;">Off</span>
         </div>
         <div style="display:flex;gap:4px;margin-top:4px;flex-wrap:wrap;align-items:center;">
-          <select id="sd-strat" style="flex:1;min-width:130px;background:#1e293b;color:#a7f3d0;border:0;padding:4px;border-radius:4px;">
+          <select id="sd-strat" style="flex:1;min-width:130px;background:#1e293b;color:#a7f3d0;border:0;padding:4px;border-radius:4px;display:${isRouletteActive() ? 'none' : ''};">
             ${Object.entries(STRATEGY_LABELS).map(([k, v]) => `<option value="${k}" ${cfg.strategy === k ? 'selected' : ''}>${v}</option>`).join('')}
           </select>
-          <label id="sd-tiers-wrap" style="display:${isTieredStrat(cfg.strategy) ? 'flex' : 'none'};align-items:center;gap:2px;color:#fb923c;font-weight:700;">
+          <label id="sd-tiers-wrap" style="display:${isEffectiveTiered() ? 'flex' : 'none'};align-items:center;gap:2px;color:#fb923c;font-weight:700;">
             Tiers <input id="sd-tiers" value="${cfg.maxTiers || 2}" style="width:28px;background:#1e293b;color:#fb923c;border:0;padding:3px;border-radius:4px;text-align:center;">
             <span style="color:#f472b6;margin-left:2px;">T.Mult</span> <input id="sd-tmult" value="${cfg.tierMult || ''}" placeholder="${cfg.lossMult || '4'}" style="width:34px;background:#1e293b;color:#f472b6;border:0;padding:3px;border-radius:4px;text-align:center;">
           </label>
-          <label id="sd-low-wrap" style="display:${isScoutStrat(cfg.strategy) ? 'flex' : 'none'};align-items:center;gap:2px;color:#34d399;font-weight:700;">
+          <label id="sd-low-wrap" style="display:${isEffectiveScout() ? 'flex' : 'none'};align-items:center;gap:2px;color:#34d399;font-weight:700;">
             Low <input id="sd-low" value="${cfg.lowBet || '0.1'}" style="width:46px;background:#1e293b;color:#34d399;border:0;padding:3px;border-radius:4px;text-align:center;">
           </label>
         </div>
@@ -906,6 +975,14 @@
     b.style.borderColor = cfg.isRecovery ? '#f472b6' : '#475569';
   }
 
+  function applyGameModeVisibility() {
+    const isRlt = isRouletteActive();
+    if ($('sd-gmult-wrap')) $('sd-gmult-wrap').style.display = isRlt ? 'none' : '';
+    if ($('sd-strat')) $('sd-strat').style.display = isRlt ? 'none' : '';
+    if ($('sd-tiers-wrap')) $('sd-tiers-wrap').style.display = isEffectiveTiered() ? 'flex' : 'none';
+    if ($('sd-low-wrap')) $('sd-low-wrap').style.display = isEffectiveScout() ? 'flex' : 'none';
+  }
+
   function applyHostConfig(hc) {
     if (!hc || typeof hc !== 'object') return;
     if (hc.base_price !== undefined) { cfg.basePrice = String(hc.base_price); $('sd-base').value = cfg.basePrice; }
@@ -930,13 +1007,12 @@
     if (hc.strategy !== undefined) {
       cfg.strategy = String(hc.strategy);
       $('sd-strat').value = cfg.strategy;
-      $('sd-tiers-wrap').style.display = isTieredStrat(cfg.strategy) ? 'flex' : 'none';
-      $('sd-low-wrap').style.display = isScoutStrat(cfg.strategy) ? 'flex' : 'none';
     }
     if (hc.game_mode !== undefined) {
       cfg.gameMode = normalizeGameMode(hc.game_mode);
       if ($('sd-game')) $('sd-game').value = cfg.gameMode;
     }
+    applyGameModeVisibility();
     saveState();
   }
 
@@ -1253,14 +1329,14 @@
   }
 
   function getLocalStepMeta() {
-    const isTiered = isTieredStrat(cfg.strategy);
+    const isTiered = isEffectiveTiered();
     const effTier = isTiered ? (Number(sess.tier) || 1) : 1;
     const step = Math.max(1, Number(sess.currentStep) || 1);
     return {
       step,
       tier: effTier,
       step_bet: computeStepStr(cfg, step, effTier),
-      wait_b: isScoutStrat(cfg.strategy) && Boolean(sess.waitingForB),
+      wait_b: isEffectiveScout() && Boolean(sess.waitingForB),
     };
   }
 
@@ -1457,8 +1533,7 @@
     cfg.stopLoss = $('sd-sl').value.trim() || '0';
     cfg.strategy = $('sd-strat').value;
     if ($('sd-game')) cfg.gameMode = normalizeGameMode($('sd-game').value);
-    $('sd-tiers-wrap').style.display = isTieredStrat(cfg.strategy) ? 'flex' : 'none';
-    $('sd-low-wrap').style.display = isScoutStrat(cfg.strategy) ? 'flex' : 'none';
+    applyGameModeVisibility();
     cfg.precision = cfg.precision || 'auto';
     cfg.syncUrl = cleanSyncBase(cfg.syncUrl);
     cfg.syncRoom = String(($('sd-room') ? $('sd-room').value : cfg.syncRoom) || 'default').trim() || 'default';
@@ -1590,16 +1665,16 @@
   }
 
   function getNextBetStr() {
-    if (isScoutStrat(cfg.strategy) && sess.waitingForB) {
+    if (isEffectiveScout() && sess.waitingForB) {
       return String(cfg.lowBet || '0.1').trim() || '0.1';
     }
-    const effTier = isTieredStrat(cfg.strategy) ? sess.tier : 1;
+    const effTier = isEffectiveTiered() ? sess.tier : 1;
     return computeStepStr(cfg, sess.currentStep, effTier);
   }
 
   function render() {
     const dec = resolveDecimals(cfg.basePrice, cfg.precision);
-    const isTiered = isTieredStrat(cfg.strategy);
+    const isTiered = isEffectiveTiered();
     const effTier = isTiered ? sess.tier : 1;
     const nextBet = getNextBetStr();
     const goal = parseFloat(cfg.profitGoal) || 0;
@@ -1610,14 +1685,14 @@
     if (isTiered) {
       const qAmt = computeStepStr(cfg, sess.currentStep, effTier);
       const actTag = cfg.strategy === 'wait_b_aa' ? 'Wait-AA' : 'Wait-B';
-      const wbTag = isScoutStrat(cfg.strategy)
+      const wbTag = isEffectiveScout()
         ? (sess.waitingForB ? ` | WAIT-B ${cfg.lowBet || '0.1'}→S${sess.currentStep}(${qAmt})` : ` | ${actTag}`)
         : '';
-      const txtCol = (isScoutStrat(cfg.strategy) && sess.waitingForB) ? '#34d399' : (sess.tier >= 2 ? '#fb923c' : '#94a3b8');
+      const txtCol = (isEffectiveScout() && sess.waitingForB) ? '#34d399' : (sess.tier >= 2 ? '#fb923c' : '#94a3b8');
       deficitLine = `<br><span style="color:${txtCol};font-weight:700;">${sess.tier >= 2 ? `TIER ${sess.tier}/${maxT}${syncOnline ? ` [UNIV ${syncDevs}d]` : ''} Deficit: ${formatNum(sess.recoveryDeficit, dec)}${wbTag}` : `Tier 1/${maxT}${syncOnline ? ` [UNIV ${syncDevs}d]` : ''} Loss: ${formatNum(sess.tierLossAccum, dec)} (Univ: ${formatNum(sess.recoveryDeficit, dec)})${wbTag}`}</span>`;
     }
     const pLabel = syncOnline ? `Univ(${syncDevs}d)` : 'Profit';
-    const tag = isTiered ? ` (T${sess.tier}/${maxT}${isScoutStrat(cfg.strategy) && sess.waitingForB ? ' WAIT-B' : ''})` : '';
+    const tag = isTiered ? ` (T${sess.tier}/${maxT}${isEffectiveScout() && sess.waitingForB ? ' WAIT-B' : ''})` : '';
     const rTag = isRouletteActive()
       ? (Array.isArray(sess.rDozens) && sess.rDozens.length === 2 ? ` | Doz: ${dozenLabel(sess.rDozens[0])}+${dozenLabel(sess.rDozens[1])}` : ' | 3-Doz Scout')
       : '';
@@ -1863,7 +1938,7 @@
           sess.sessionProfit -= totalStake;
           sess.localProfit = cleanFloat((Number(sess.localProfit) || 0) - totalStake);
           sess.localGoalProfit = cleanFloat((Number(sess.localGoalProfit) || 0) - totalStake);
-          if (isTieredStrat(cfg.strategy)) {
+          if (isEffectiveTiered(cfg)) {
             if (sess.tier <= 1) sess.tierLossAccum = cleanFloat(sess.tierLossAccum + totalStake);
             else {
               sess.recoveryDeficit = cleanFloat(sess.recoveryDeficit + totalStake);
@@ -1886,7 +1961,7 @@
           sess.sessionProfit -= totalStake;
           sess.localProfit = cleanFloat((Number(sess.localProfit) || 0) - totalStake);
           sess.localGoalProfit = cleanFloat((Number(sess.localGoalProfit) || 0) - totalStake);
-          if (isTieredStrat(cfg.strategy)) {
+          if (isEffectiveTiered(cfg)) {
             if (sess.tier <= 1) sess.tierLossAccum = cleanFloat(sess.tierLossAccum + totalStake);
             else {
               sess.recoveryDeficit = cleanFloat(sess.recoveryDeficit + totalStake);
@@ -1910,7 +1985,7 @@
             sess.localProfit = cleanFloat((Number(sess.localProfit) || 0) + winProfit);
             sess.localGoalProfit = cleanFloat((Number(sess.localGoalProfit) || 0) + winProfit);
             sess.rDozens = null;
-            if (isTieredStrat(cfg.strategy)) {
+            if (isEffectiveTiered(cfg)) {
               if (sess.tier >= 2) {
                 sess.recoveryDeficit = cleanFloat(Math.max(0, sess.recoveryDeficit - winProfit));
                 deficitDelta = cleanFloat(-winProfit);
@@ -1929,7 +2004,6 @@
             else if (cfg.strategy === 'dalembert') sess.currentStep = Math.max(1, played - 1);
             else if (cfg.strategy === 'paroli') sess.currentStep = played >= cfg.maxSteps ? 1 : played + 1;
             else sess.currentStep = 1;
-            if (!isTieredStrat(cfg.strategy) && cfg.isRecovery) deficitDelta = cleanFloat(-winProfit);
             $('sd-status').textContent = `WIN #${landed} (${dozenLabel(dHit)}) +${perDozStr}`;
           } else {
             sess.losses += 1;
@@ -1939,31 +2013,25 @@
             sess.sessionProfit -= totalStake;
             sess.localProfit = cleanFloat((Number(sess.localProfit) || 0) - totalStake);
             sess.localGoalProfit = cleanFloat((Number(sess.localGoalProfit) || 0) - totalStake);
-            if (cfg.strategy === 'paroli') sess.currentStep = 1;
-            else if (isTieredStrat(cfg.strategy)) {
-              if (sess.tier <= 1) {
-                sess.tierLossAccum = cleanFloat(sess.tierLossAccum + totalStake);
-                if (played >= cfg.maxSteps) {
-                  tier1FailLoss = sess.tierLossAccum;
-                  deficitDelta = sess.tierLossAccum;
-                  sess.recoveryDeficit = cleanFloat(sess.recoveryDeficit + sess.tierLossAccum);
-                  sess.tierLossAccum = 0;
-                  sess.currentStep = 1;
-                  if (sess.tier >= maxTiers) hitMaxTierStop = true;
-                  else sess.tier += 1;
-                } else sess.currentStep = played + 1;
-              } else {
-                sess.recoveryDeficit = cleanFloat(sess.recoveryDeficit + totalStake);
-                deficitDelta = cleanFloat(totalStake);
-                if (played >= cfg.maxSteps) {
-                  sess.currentStep = 1;
-                  if (sess.tier >= maxTiers) hitMaxTierStop = true;
-                  else sess.tier += 1;
-                } else sess.currentStep = played + 1;
-              }
+            if (sess.tier <= 1) {
+              sess.tierLossAccum = cleanFloat(sess.tierLossAccum + totalStake);
+              if (played >= cfg.maxSteps) {
+                tier1FailLoss = sess.tierLossAccum;
+                deficitDelta = sess.tierLossAccum;
+                sess.recoveryDeficit = cleanFloat(sess.recoveryDeficit + sess.tierLossAccum);
+                sess.tierLossAccum = 0;
+                sess.currentStep = 1;
+                if (sess.tier >= maxTiers) hitMaxTierStop = true;
+                else sess.tier += 1;
+              } else sess.currentStep = played + 1;
             } else {
-              sess.currentStep = played >= cfg.maxSteps ? 1 : played + 1;
-              if (cfg.isRecovery) deficitDelta = cleanFloat(totalStake);
+              sess.recoveryDeficit = cleanFloat(sess.recoveryDeficit + totalStake);
+              deficitDelta = cleanFloat(totalStake);
+              if (played >= cfg.maxSteps) {
+                sess.currentStep = 1;
+                if (sess.tier >= maxTiers) hitMaxTierStop = true;
+                else sess.tier += 1;
+              } else sess.currentStep = played + 1;
             }
             if (hitMaxTierStop) {
               sess.rDozens = null;
@@ -1998,7 +2066,7 @@
           won: evWon,
           stake: totalStakeStr,
           payout: evPayout,
-          strategy: cfg.strategy,
+          strategy: 'tiered_recovery',
           deficit_delta: String(deficitDelta),
           tier1_fail_loss: String(tier1FailLoss),
           hit_max_tier: hitMaxTierStop,
@@ -2222,7 +2290,7 @@
           sess.sessionProfit += winProfit;
           sess.localProfit = cleanFloat((Number(sess.localProfit) || 0) + winProfit);
           sess.localGoalProfit = cleanFloat((Number(sess.localGoalProfit) || 0) + winProfit);
-          if (isTieredStrat(cfg.strategy)) {
+          if (isEffectiveTiered(cfg)) {
             if (sess.tier >= 2) {
               sess.recoveryDeficit = cleanFloat(Math.max(0, sess.recoveryDeficit - winProfit));
               deficitDelta = cleanFloat(-winProfit);
