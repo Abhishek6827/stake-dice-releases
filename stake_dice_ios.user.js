@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      3.9.1
+// @version      3.9.2
 // @description  Clean Mobile HUD (Auto-Loop Time Limit, Recovery Device Standby/Auto-Wake, Room Key Gate, Tracker Deficit & Win%, LAN/HTTPS Auto-Sync).
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
@@ -22,7 +22,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '3.9.1';
+  const APP_VERSION = '3.9.2';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -1195,6 +1195,7 @@
     sess.waitingForB = false;
     sess.aaLossStreak = 0;
     sess.tierLossAccum = 0;
+    sess.rDozens = null;
   }
 
   function isRecWaitState() {
@@ -1868,7 +1869,7 @@
       }
 
       const played = isScout ? 1 : sess.currentStep;
-      const effTier = isTieredStrat(cfg.strategy) ? sess.tier : 1;
+      const effTier = isEffectiveTiered(cfg) ? sess.tier : 1;
       const perDozStr = isScout ? String(cfg.basePrice) : computeStepStr(cfg, played, effTier);
       const perDoz = parseFloat(perDozStr) || 0;
       const dec = resolveDecimals(cfg.basePrice, cfg.precision);
