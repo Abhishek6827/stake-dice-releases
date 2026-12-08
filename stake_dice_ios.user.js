@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      3.9.2
+// @version      3.9.3
 // @description  Clean Mobile HUD (Auto-Loop Time Limit, Recovery Device Standby/Auto-Wake, Room Key Gate, Tracker Deficit & Win%, LAN/HTTPS Auto-Sync).
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
@@ -22,7 +22,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '3.9.2';
+  const APP_VERSION = '3.9.3';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -341,7 +341,7 @@
       stepHits: {},
       rDozens: null,
       syncResetSeq: 0,
-      lastConfigSeq: 0,
+      lastConfigSeq: -1,
       lastCmdSeq: -1,
       autoResumeAfterReload: false,
       waitingDeficitResume: false,
@@ -353,9 +353,9 @@
     },
     saved.sess || {}
   );
-  // Reset ephemeral command/config cursors on page load (NEVER reset syncResetSeq/deficitWaitSeq/deficitWakeSeq so reloads preserve Step & deficit pauses!)
+  // Reset ephemeral cursors on page load (lastConfigSeq/lastCmdSeq latch current Hub seq so reloads/resets NEVER overwrite local inputs unless Sync Inputs is clicked!)
   Object.assign(sess, {
-    lastConfigSeq: 0,
+    lastConfigSeq: -1,
     lastCmdSeq: -1,
   });
 
@@ -1045,17 +1045,28 @@
     $('sd-sync-st').style.color = '#34d399';
 
     const cfgSeq = Number(snap.config_seq) || 0;
-    if (cfgSeq > 0 && cfgSeq < (Number(sess.lastConfigSeq) || 0)) {
-      // Host Hub restarted with lower sequence counters -> reset cursors and re-sync cleanly
+    if (Number(sess.lastConfigSeq) < 0 || sess.lastConfigSeq === undefined) {
+      sess.lastConfigSeq = cfgSeq;
+    } else if (cfgSeq === 0 && Number(sess.lastConfigSeq) > 0) {
+      // Fresh Hub restart with no Sync Inputs yet -> reset cursors without overwriting local inputs
+      sess.lastConfigSeq = 0;
+      sess.syncResetSeq = 0;
+      sess.deficitWakeSeq = 0;
+      sess.lastDeficitClearedSeq = 0;
+      sess.lastCmdSeq = -1;
+    } else if (cfgSeq > 0 && cfgSeq < Number(sess.lastConfigSeq)) {
+      // Host Hub restarted with lower sequence counters -> reset cursors and apply live Sync Inputs cleanly
       sess.lastConfigSeq = 0;
       sess.syncResetSeq = 0;
       sess.deficitWakeSeq = 0;
       sess.lastDeficitClearedSeq = 0;
       sess.lastCmdSeq = -1;
     }
-    if (cfgSeq > (Number(sess.lastConfigSeq) || 0)) {
+    if (cfgSeq > Number(sess.lastConfigSeq)) {
       sess.lastConfigSeq = cfgSeq;
-      applyHostConfig(snap.host_config);
+      if (snap.host_config && typeof snap.host_config === 'object' && Object.keys(snap.host_config).length > 0) {
+        applyHostConfig(snap.host_config);
+      }
     }
 
     const cmdSeq = Number(snap.cmd_seq) || 0;
@@ -1550,9 +1561,11 @@
   };
 
   ['sd-base', 'sd-gmult', 'sd-mult', 'sd-steps', 'sd-tiers', 'sd-tmult', 'sd-low', 'sd-swstep', 'sd-amult', 'sd-rel', 'sd-rwait', 'sd-time', 'sd-int', 'sd-goal', 'sd-sl', 'sd-strat', 'sd-game', 'sd-room'].forEach((id) => {
-    if ($(id)) $(id).addEventListener('change', syncInputs);
+    const el = $(id);
+    if (!el) return;
+    el.addEventListener('change', syncInputs);
+    if (el.tagName === 'INPUT') el.addEventListener('input', syncInputs);
   });
-  if ($('sd-time')) $('sd-time').addEventListener('input', syncInputs);
   if ($('sd-rec')) {
     $('sd-rec').onclick = () => {
       cfg.isRecovery = !cfg.isRecovery;
