@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      3.8.1
+// @version      3.8.2
 // @description  Clean Mobile HUD (Auto-Loop Time Limit, Recovery Device Standby/Auto-Wake, Room Key Gate, Tracker Deficit & Win%, LAN/HTTPS Auto-Sync).
 // @match        *://*/*casino/games/*dice*
 // @run-at       document-idle
@@ -21,7 +21,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '3.8.1';
+  const APP_VERSION = '3.8.2';
   const MANIFEST_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_version.json';
   const SCRIPT_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js';
   const DEFAULT_SYNC_URL = 'http://192.168.31.193:18765';
@@ -1040,6 +1040,9 @@
     qs += `&is_recovery=${isRec ? '1' : '0'}&rec_wait=${isRWait ? '1' : '0'}`;
     qs += `&balance=${encodeURIComponent(b.live)}&start_bal=${encodeURIComponent(b.start)}`;
     qs += `&step=${m.step}&tier=${m.tier}&step_bet=${encodeURIComponent(m.step_bet)}&wait_b=${m.wait_b ? '1' : '0'}`;
+    const tLim = timerLimitSec();
+    const tEl = tLim > 0 ? Math.min(tLim, timerElapsedSec(currentActiveSec(), running ? null : cfg.maxRunMinutes)) : 0;
+    qs += `&timer_elapsed=${tEl.toFixed(1)}&timer_limit=${tLim.toFixed(1)}`;
     return `${String(baseUrl || '').replace(/\/+$/, '')}/sync/state?${qs}`;
   }
 
@@ -1072,6 +1075,8 @@
           rounds: Number(sess.localRounds || 0),
           wins: Number(sess.localWins || 0),
           losses: Number(sess.localLosses || 0),
+          timer_limit: timerLimitSec(),
+          timer_elapsed: timerLimitSec() > 0 ? Math.min(timerLimitSec(), timerElapsedSec(currentActiveSec(), running ? null : cfg.maxRunMinutes)) : 0,
         }];
     const univP = useSync ? (parseFloat(latestSnap.universal_profit) || 0) : (Number(sess.localProfit) || 0);
     const univD = useSync ? Math.max(0, parseFloat(latestSnap.universal_deficit) || 0) : Math.max(0, Number(sess.recoveryDeficit) || 0);
@@ -1125,9 +1130,12 @@
       const wins = Number(r.wins) || 0;
       const losses = Number(r.losses) || 0;
       const winPct = rnds > 0 ? ((wins / rnds) * 100).toFixed(1) : '0.0';
+      const dTlim = Number(r.timer_limit) || 0;
+      const dTel = dTlim > 0 ? Math.min(dTlim, Number(r.timer_elapsed) || 0) : 0;
+      const tmrHtml = dTlim > 0 ? ` | <span style="color:#c084fc;">Tmr:${formatDuration(dTel)}/${formatDuration(dTlim)}</span>` : '';
       return `<div style="background:#0f172a;border-left:3px solid ${stCol};border-radius:4px;padding:4px 6px;font-family:monospace;font-size:10px;line-height:1.28;flex-shrink:0;">` +
         `<div style="display:flex;justify-content:space-between;font-weight:700;gap:4px;"><span style="color:#e2e8f0;">${did} <span style="color:#38bdf8;">[${stepTag}]</span></span><span style="color:${stCol};white-space:nowrap;">${stLbl}</span></div>` +
-        `<div style="color:#94a3b8;">Bal: ${sb} → <span style="color:#fbbf24;">${lb}</span> | R:${rnds}(${wins}/${losses}) <span style="color:#38bdf8;">W:${winPct}%</span></div>` +
+        `<div style="color:#94a3b8;">Bal: ${sb} → <span style="color:#fbbf24;">${lb}</span> | R:${rnds}(${wins}/${losses}) <span style="color:#38bdf8;">W:${winPct}%</span>${tmrHtml}</div>` +
         `<div style="color:${earnedVal >= 0 ? '#34d399' : '#f87171'};font-weight:700;">Device Earned: ${dpTxt}${gpPct}</div>` +
         `</div>`;
     }).join('') || '<div style="color:#64748b;">No device data yet.</div>';
@@ -1673,6 +1681,8 @@
           wait_b: mEv.wait_b,
           profit_goal: cfg.profitGoal || '0',
           stop_loss: cfg.stopLoss || '0',
+          timer_limit: timerLimitSec(),
+          timer_elapsed: timerLimitSec() > 0 ? Math.min(timerLimitSec(), timerElapsedSec(currentActiveSec(), running ? null : cfg.maxRunMinutes)) : 0,
           decimals: dec,
         };
         if (hitMaxTierStop || sess.tier >= 2 || cfg.isRecovery) {
@@ -1714,7 +1724,11 @@
         }
       }
       if (hitMaxTierStop && sess.waitingDeficitResume) {
-        $('sd-status').textContent = `STOPPED: Max Tier ${sess.tier} Step ${cfg.maxSteps} — Waiting Deficit = 0`;
+        $('sd-status').textContent = `STOPPED: Max Tier ${sess.tier} Step ${cfg.maxSteps} — Reloading into WAIT-D...`;
+        roundInFlight = false;
+        saveSession();
+        setTimeout(() => location.reload(), 300);
+        break;
       }
       if (!isScoutRound && !hitMaxTierStop && (!cfg.syncUrl || !syncHandledStop)) {
         const goal = parseFloat(cfg.profitGoal) || 0;
@@ -1898,6 +1912,8 @@
           wait_b: mEv.wait_b,
           profit_goal: cfg.profitGoal || '0',
           stop_loss: cfg.stopLoss || '0',
+          timer_limit: timerLimitSec(),
+          timer_elapsed: timerLimitSec() > 0 ? Math.min(timerLimitSec(), timerElapsedSec(currentActiveSec(), running ? null : cfg.maxRunMinutes)) : 0,
           decimals: dec,
         });
         applyUniversalSnapshot(snap, true);

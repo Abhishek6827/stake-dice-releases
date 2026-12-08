@@ -1,8 +1,8 @@
 {
-  "version": "3.8.0",
-  "script_version": "3.8.1",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v3.8.0/StakeDiceOverlay.exe",
+  "version": "3.8.2",
+  "script_version": "3.8.2",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v3.8.2/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "0946a7920773f2b890e1bb0cd09f448139d0af8c1a490062ca4e9cb3f5782a88",
-  "notes": "v3.8.0: Added Auto-Loop Run Time Limit (Time(m) on PC, Mobile, & Telegram /set time=...), live countdown Timer display, and bet-safe automatic stop."
+  "sha256": "5d45b43e314bb703b2053b26192a6d819b23d5dc2ce628bb2517faafb06e0509",
+  "notes": "v3.8.2: Removed manual Start Bal input on PC/Laptop Tracker (auto-displays connected devices' live balances), conditional per-device Timer column in Tracker (hidden when Time(m)=0), and automatic 1-time browser reload on deficit hit preserving WAIT-D auto-resume on both PC and Mobile."
 }
