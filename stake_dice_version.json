@@ -1,6 +1,6 @@
 {
   "version": "3.8.2",
-  "script_version": "3.8.2",
+  "script_version": "3.8.3",
   "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v3.8.2/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
   "sha256": "5d45b43e314bb703b2053b26192a6d819b23d5dc2ce628bb2517faafb06e0509",

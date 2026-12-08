@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      3.8.2
+// @version      3.8.3
 // @description  Clean Mobile HUD (Auto-Loop Time Limit, Recovery Device Standby/Auto-Wake, Room Key Gate, Tracker Deficit & Win%, LAN/HTTPS Auto-Sync).
 // @match        *://*/*casino/games/*dice*
 // @run-at       document-idle
@@ -21,7 +21,64 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '3.8.2';
+  const APP_VERSION = '3.8.3';
+
+  // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
+  const bgSleep = (() => {
+    let worker = null;
+    let workerOk = false;
+    let seq = 0;
+    const pending = new Map();
+    const fallback = (ms) => new Promise((r) => setTimeout(r, ms));
+    try {
+      const code = 'self.onmessage=function(e){setTimeout(function(){self.postMessage(e.data.id);},e.data.ms);};';
+      const blob = new Blob([code], { type: 'application/javascript' });
+      const url = URL.createObjectURL(blob);
+      worker = new Worker(url);
+      URL.revokeObjectURL(url);
+      worker.onmessage = (e) => {
+        const fn = pending.get(e.data);
+        if (fn) {
+          pending.delete(e.data);
+          fn();
+        }
+      };
+      worker.onerror = () => {
+        workerOk = false;
+        const cbs = Array.from(pending.values());
+        pending.clear();
+        cbs.forEach((fn) => setTimeout(fn, 0));
+      };
+      workerOk = true;
+    } catch (_) {
+      workerOk = false;
+    }
+    return (ms) => {
+      if (!workerOk || !worker) return fallback(ms);
+      return new Promise((resolve) => {
+        const id = ++seq;
+        let done = false;
+        let guard = null;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          if (guard) clearTimeout(guard);
+          pending.delete(id);
+          resolve();
+        };
+        guard = setTimeout(finish, ms + 1500);
+        pending.set(id, finish);
+        try {
+          worker.postMessage({ id, ms });
+        } catch (_) {
+          if (guard) clearTimeout(guard);
+          pending.delete(id);
+          workerOk = false;
+          setTimeout(finish, ms);
+        }
+      });
+    };
+  })();
   const MANIFEST_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_version.json';
   const SCRIPT_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js';
   const DEFAULT_SYNC_URL = 'http://192.168.31.193:18765';
@@ -1283,7 +1340,7 @@
     saveState();
     let pubSnap = await gmJson(buildSyncStateUrl(pubUrl), 'GET', null, 4000);
     if (!pubSnap || !pubSnap.ok) {
-      await new Promise((r) => setTimeout(r, 700));
+      await bgSleep(700);
       pubSnap = await gmJson(buildSyncStateUrl(pubUrl), 'GET', null, 4500);
     }
     if (applyUniversalSnapshot(pubSnap, !running)) {
@@ -1458,10 +1515,10 @@
       const inp = findBetInput();
       const multInp = findMultiplierInput();
       if (btn && !btn.disabled && inp && multInp) {
-        await new Promise((r) => setTimeout(r, 400));
+        await bgSleep(400);
         return true;
       }
-      await new Promise((r) => setTimeout(r, 250));
+      await bgSleep(250);
     }
     return Boolean(findBetButton() && findBetInput());
   }
@@ -1483,7 +1540,7 @@
           break;
         }
         $('sd-status').textContent = `Waiting Bet button (${noRollCount}/3)...`;
-        await new Promise((r) => setTimeout(r, 700));
+        await bgSleep(700);
         continue;
       }
 
@@ -1491,7 +1548,7 @@
         const multInput = findMultiplierInput();
         if (multInput) {
           setReactInput(multInput, cfg.gameMult);
-          await new Promise((r) => setTimeout(r, 80));
+          await bgSleep(80);
         }
         needsGameMult = false;
       }
@@ -1515,7 +1572,7 @@
       roundInFlight = true;
       const betStr = getNextBetStr();
       setReactInput(input, betStr);
-      await new Promise((r) => setTimeout(r, 70));
+      await bgSleep(70);
       if (!running) { roundInFlight = false; break; }
 
       const before = getLatestPillInfo();
@@ -1524,7 +1581,7 @@
       let after = null;
       const deadline = Date.now() + 4500;
       while (running && Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 80));
+        await bgSleep(80);
         const cur = getLatestPillInfo();
         if (cur && (!before || cur.sig !== before.sig)) {
           after = cur;
@@ -1544,7 +1601,7 @@
           break;
         }
         $('sd-status').textContent = `No roll detected (${noRollCount}/3) — retrying`;
-        await new Promise((r) => setTimeout(r, 1000));
+        await bgSleep(1000);
         continue;
       }
 
@@ -1688,7 +1745,7 @@
         if (hitMaxTierStop || sess.tier >= 2 || cfg.isRecovery) {
           let snap = await gmJson(`${cfg.syncUrl}/sync/event`, 'POST', evPayload, 2500);
           if ((!snap || !snap.ok) && hitMaxTierStop) {
-            await new Promise((r) => setTimeout(r, 350));
+            await bgSleep(350);
             snap = await gmJson(`${cfg.syncUrl}/sync/event`, 'POST', evPayload, 3000);
           }
           if (snap && snap.ok) {
@@ -1768,7 +1825,7 @@
       }
 
       const waitMs = Math.max(100, cfg.interval * 1000 - (Date.now() - t0));
-      await new Promise((r) => setTimeout(r, waitMs));
+      await bgSleep(waitMs);
     }
     if (runStartedAt) {
       sess.activeSeconds += (Date.now() - runStartedAt) / 1000;
@@ -1848,10 +1905,10 @@
       if (multInp && String(multInp.value || '').trim() !== mMult) {
         setReactInput(multInp, mMult);
         needsGameMult = true;
-        await new Promise((r) => setTimeout(r, 80));
+        await bgSleep(80);
       }
       setReactInput(inp, mBet);
-      await new Promise((r) => setTimeout(r, 70));
+      await bgSleep(70);
 
       const before = getLatestPillInfo();
       btn.click();
@@ -1859,7 +1916,7 @@
       let after = null;
       const deadline = Date.now() + 4500;
       while (Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 80));
+        await bgSleep(80);
         const cur = getLatestPillInfo();
         if (cur && (!before || cur.sig !== before.sig)) {
           after = cur;
@@ -2084,7 +2141,7 @@
       for (let left = Math.ceil(waitSec); left > 0; left--) {
         if (myToken !== reloadTimerToken) return;
         $('sd-status').textContent = `Reload wait: ${left}s / ${Math.ceil(waitSec)}s...`;
-        await new Promise((r) => setTimeout(r, 1000));
+        await bgSleep(1000);
       }
       if (myToken !== reloadTimerToken) return;
       $('sd-status').textContent = 'Page reloaded — checking Stake Bet button...';
