@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      3.9.3
+// @version      3.9.4
 // @description  Clean Mobile HUD (Auto-Loop Time Limit, Recovery Device Standby/Auto-Wake, Room Key Gate, Tracker Deficit & Win%, LAN/HTTPS Auto-Sync).
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
@@ -22,7 +22,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '3.9.3';
+  const APP_VERSION = '3.9.4';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -120,6 +120,36 @@
       }
     }
     return null;
+  }
+
+  function pickTwoDistinctDozens(historyTopFirst) {
+    if (!Array.isArray(historyTopFirst)) return null;
+    const picked = [];
+    for (const num of historyTopFirst) {
+      const d = numberToDozen(num);
+      if (d > 0 && !picked.includes(d)) {
+        picked.push(d);
+        if (picked.length === 2) return [picked[0], picked[1]];
+      }
+    }
+    return null;
+  }
+
+  function resolveRouletteRoundDozens(historyTopFirst, scoutActive = false, lockedDozens = null) {
+    if (Array.isArray(lockedDozens) && lockedDozens.length === 2) {
+      return { mode: 'bet2', dozens: [lockedDozens[0], lockedDozens[1]], scoutActive: false };
+    }
+    if (scoutActive) {
+      const p3 = pickLatestTwoDozens(historyTopFirst);
+      if (p3) return { mode: 'bet2', dozens: [p3[0], p3[1]], scoutActive: false };
+      return { mode: 'scout3', dozens: [1, 2, 3], scoutActive: true };
+    }
+    if (!Array.isArray(historyTopFirst) || historyTopFirst.length === 0) {
+      return { mode: 'scout3', dozens: [1, 2, 3], scoutActive: true };
+    }
+    const pAny = pickLatestTwoDozens(historyTopFirst) || pickTwoDistinctDozens(historyTopFirst);
+    if (pAny) return { mode: 'bet2', dozens: [pAny[0], pAny[1]], scoutActive: false };
+    return { mode: 'wait_stop', dozens: null, scoutActive: false };
   }
 
   function dozenLabel(d) {
@@ -340,6 +370,7 @@
       localLosses: 0,
       stepHits: {},
       rDozens: null,
+      rScoutActive: false,
       syncResetSeq: 0,
       lastConfigSeq: -1,
       lastCmdSeq: -1,
@@ -1122,7 +1153,7 @@
           activeSeconds: 0, timerBaseline: 0, timerCompleted: false, lastTimerStr: '', sessionProfit: 0, goalBaseline: 0, goalCompleted: false, lastGoalStr: '',
           startBalance: findLiveBalanceStr() || '', liveBalance: findLiveBalanceStr() || '',
           localProfit: 0, localGoalProfit: 0, localRounds: 0, localWins: 0, localLosses: 0,
-          stepHits: {}, rDozens: null, syncResetSeq: remSeq, waitingDeficitResume: false, reloadWatchdogActive: false,
+          stepHits: {}, rDozens: null, rScoutActive: false, syncResetSeq: remSeq, waitingDeficitResume: false, reloadWatchdogActive: false,
         });
       }
       const prevLocalDef = Number(sess.recoveryDeficit) || 0;
@@ -1181,6 +1212,7 @@
       sess.waitingDeficitResume = false;
       sess.recArmed = false;
       sess.reloadWatchdogActive = false;
+      sess.rScoutActive = false;
       refreshStartBtn();
       saveState();
       $('sd-status').textContent = String(snap.stop_reason);
@@ -1207,6 +1239,7 @@
     sess.aaLossStreak = 0;
     sess.tierLossAccum = 0;
     sess.rDozens = null;
+    sess.rScoutActive = false;
   }
 
   function isRecWaitState() {
@@ -1708,7 +1741,7 @@
     const pLabel = syncOnline ? `Univ(${syncDevs}d)` : 'Profit';
     const tag = isTiered ? ` (T${sess.tier}/${maxT}${isEffectiveScout() && sess.waitingForB ? ' WAIT-B' : ''})` : '';
     const rTag = isRouletteActive()
-      ? (Array.isArray(sess.rDozens) && sess.rDozens.length === 2 ? ` | Doz: ${dozenLabel(sess.rDozens[0])}+${dozenLabel(sess.rDozens[1])}` : ' | 3-Doz Scout')
+      ? (Array.isArray(sess.rDozens) && sess.rDozens.length === 2 ? ` | Doz: ${dozenLabel(sess.rDozens[0])}+${dozenLabel(sess.rDozens[1])}` : (sess.rScoutActive ? ' | 3-Doz Scout' : ' | Doz Ready'))
       : '';
     const curAct = currentActiveSec();
     const tLim = timerLimitSec();
@@ -1752,6 +1785,7 @@
     sess.recoveryDeficit = 0;
     sess.curLossStreak = 0;
     sess.rDozens = null;
+    sess.rScoutActive = false;
     saveState();
     render();
     $('sd-status').textContent = 'Step reset to 1 (Stats kept)';
@@ -1769,7 +1803,7 @@
       activeSeconds: 0, timerBaseline: 0, timerCompleted: false, lastTimerStr: '', sessionProfit: 0, goalBaseline: 0, goalCompleted: false, lastGoalStr: '',
       startBalance: resetBal, liveBalance: resetBal,
       localProfit: 0, localGoalProfit: 0, localRounds: 0, localWins: 0, localLosses: 0,
-      stepHits: {}, rDozens: null,
+      stepHits: {}, rDozens: null, rScoutActive: false,
       autoResumeAfterReload: false, waitingDeficitResume: false, recArmed: false, reloadWatchdogActive: false,
     });
     refreshStartBtn();
@@ -1868,18 +1902,18 @@
       }
 
       const histBefore = readRouletteHistory();
-      const picked = pickLatestTwoDozens(histBefore.nums);
-      const isScout = picked === null;
-      let activeDozens;
-      if (isScout) {
-        activeDozens = [1, 2, 3];
-        sess.rDozens = null;
-      } else {
-        if (!Array.isArray(sess.rDozens) || sess.rDozens.length !== 2) {
-          sess.rDozens = [picked[0], picked[1]];
-        }
-        activeDozens = sess.rDozens;
+      const rPlan = resolveRouletteRoundDozens(histBefore.nums, Boolean(sess.rScoutActive), sess.rDozens);
+      sess.rScoutActive = Boolean(rPlan.scoutActive);
+      if (rPlan.mode === 'wait_stop') {
+        running = false;
+        sess.reloadWatchdogActive = false;
+        sess.autoResumeAfterReload = false;
+        $('sd-status').textContent = `Stopped: ${histBefore.nums.length} result(s) on screen with <2 dozens (3-Doz only at 0 results)`;
+        break;
       }
+      const isScout = rPlan.mode === 'scout3';
+      const activeDozens = rPlan.dozens;
+      sess.rDozens = isScout ? null : [activeDozens[0], activeDozens[1]];
 
       const played = isScout ? 1 : sess.currentStep;
       const effTier = isEffectiveTiered(cfg) ? sess.tier : 1;
@@ -2049,6 +2083,7 @@
             }
             if (hitMaxTierStop) {
               sess.rDozens = null;
+              sess.rScoutActive = false;
             } else if (played % 2 === 0) {
               const np = pickLatestTwoDozens(spin.hist.nums);
               sess.rDozens = np ? [np[0], np[1]] : null;
@@ -2668,6 +2703,7 @@
       sess.waitingDeficitResume = false;
       sess.recArmed = false;
       sess.reloadWatchdogActive = false;
+      sess.rScoutActive = false;
       refreshStartBtn();
       $('sd-status').textContent = 'Stopped';
       saveState();
