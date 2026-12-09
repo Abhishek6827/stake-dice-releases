@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      3.9.5
+// @version      3.9.6
 // @description  Clean Mobile HUD (Auto-Loop Time Limit, Recovery Device Standby/Auto-Wake, Room Key Gate, Tracker Deficit & Win%, LAN/HTTPS Auto-Sync).
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
@@ -22,7 +22,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '3.9.5';
+  const APP_VERSION = '3.9.6';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -865,6 +865,7 @@
   let trackerMode = Boolean(cfg.trackerMode);
   let latestSnap = null;
   let reloadTimerToken = 0;
+  let reloadWaitActive = false;
   let runStartedAt = null;
   let hidden = false;
   let needsGameMult = true;
@@ -1230,7 +1231,7 @@
     } else if (running && cfg.isRecovery && liveDefNow <= 0) {
       enterRecWaitStandby('Universal Deficit = 0! Back to REC-WAIT standby');
       return true;
-    } else if (!running && !starting && cfg.isRecovery && sess.recArmed && !sess.waitingDeficitResume && !snap.stop_reason && liveDefNow > 0) {
+    } else if (!running && !starting && cfg.isRecovery && sess.recArmed && !sess.waitingDeficitResume && !sess.autoResumeAfterReload && !reloadWaitActive && !snap.stop_reason && liveDefNow > 0) {
       resetToTier1Step1();
       triggerDeficitResume = true;
       triggerResumeMsg = 'Deficit > 0! Recovery Auto-Started (Tier 1 Step 1)...';
@@ -2580,8 +2581,11 @@
       sess.lastGoalStr = cfg.profitGoal;
       prepareTimerForRun(cfg.maxRunMinutes);
       running = true;
+      sess.recArmed = false;
+      reloadWaitActive = false;
       sess.waitingDeficitResume = false;
       sess.reloadWatchdogActive = !cfg.disableLoopOnReload;
+      saveState();
       needsGameMult = true;
       runStartedAt = Date.now();
       $('sd-start').textContent = '⏹ STOP';
@@ -2852,36 +2856,43 @@
 
   if (sess.autoResumeAfterReload) {
     sess.autoResumeAfterReload = false;
+    sess.recArmed = false;
+    reloadWaitActive = true;
     sess.reloadWatchdogActive = !cfg.disableLoopOnReload && !sess.waitingDeficitResume;
     saveState();
     const myToken = ++reloadTimerToken;
     (async () => {
-      const waitSec = Math.max(0, parseFloat(cfg.reloadWaitSec ?? 10) || 0);
-      for (let left = Math.ceil(waitSec); left > 0; left--) {
-        if (myToken !== reloadTimerToken) return;
-        $('sd-status').textContent = `Reload wait: ${left}s / ${Math.ceil(waitSec)}s...`;
-        await bgSleep(1000);
-      }
-      if (myToken !== reloadTimerToken) return;
-      $('sd-status').textContent = 'Page reloaded — checking Stake Bet button...';
-      const ok = await waitForPageReady(90000);
-      if (myToken !== reloadTimerToken) return;
-      if (ok && !sess.waitingDeficitResume) {
-        if (cfg.isRecovery && cfg.syncUrl) {
-          const bChk = captureLocalBalances();
-          const sChk = await gmJson(buildSyncStateUrl(cfg.syncUrl, false, false, bChk), 'GET', null, 3000);
-          if (sChk && sChk.ok && (parseFloat(sChk.universal_deficit) || 0) <= 0) {
-            enterRecWaitStandby('Universal Deficit = 0! Back to REC-WAIT standby');
-            return;
-          }
+      try {
+        const waitSec = Math.max(0, parseFloat(cfg.reloadWaitSec ?? 10) || 0);
+        for (let left = Math.ceil(waitSec); left > 0; left--) {
+          if (myToken !== reloadTimerToken) return;
+          $('sd-status').textContent = `Reload wait: ${left}s / ${Math.ceil(waitSec)}s...`;
+          await bgSleep(1000);
         }
-        startLoop();
-      } else if (!sess.waitingDeficitResume) {
-        sess.reloadWatchdogActive = !cfg.disableLoopOnReload;
-        saveState();
-        $('sd-status').textContent = sess.reloadWatchdogActive
-          ? 'Reload timeout (90s) — Watchdog rechecking every 75s...'
-          : 'Reload timeout (90s) — press START';
+        if (myToken !== reloadTimerToken) return;
+        $('sd-status').textContent = 'Page reloaded — checking Stake Bet button...';
+        const ok = await waitForPageReady(90000);
+        if (myToken !== reloadTimerToken) return;
+        reloadWaitActive = false;
+        if (ok && !sess.waitingDeficitResume) {
+          if (cfg.isRecovery && cfg.syncUrl) {
+            const bChk = captureLocalBalances();
+            const sChk = await gmJson(buildSyncStateUrl(cfg.syncUrl, false, false, bChk), 'GET', null, 3000);
+            if (sChk && sChk.ok && (parseFloat(sChk.universal_deficit) || 0) <= 0) {
+              enterRecWaitStandby('Universal Deficit = 0! Back to REC-WAIT standby');
+              return;
+            }
+          }
+          startLoop();
+        } else if (!sess.waitingDeficitResume) {
+          sess.reloadWatchdogActive = !cfg.disableLoopOnReload;
+          saveState();
+          $('sd-status').textContent = sess.reloadWatchdogActive
+            ? 'Reload timeout (90s) — Watchdog rechecking every 75s...'
+            : 'Reload timeout (90s) — press START';
+        }
+      } finally {
+        if (myToken === reloadTimerToken) reloadWaitActive = false;
       }
     })();
   }

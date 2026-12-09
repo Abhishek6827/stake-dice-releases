@@ -1,8 +1,8 @@
 {
-  "version": "3.9.5",
-  "script_version": "3.9.5",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v3.9.5/StakeDiceOverlay.exe",
+  "version": "3.9.6",
+  "script_version": "3.9.6",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v3.9.6/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "24139778d77ecf85f9c6d33e4b8dfa0f9b325d950c461f719ef5b451bf8c60d8",
-  "notes": "v3.9.5: Remove <2 dozens stop restriction in Roulette — 3-Dozen scout runs strictly at 0 results; non-empty screens and single-dozen winning streaks keep betting 2 dozens without stopping."
+  "sha256": "42ef77289befdbd4b09c48ddb18c4ceef6815e7a3abc954d8b16a6cf34097c11",
+  "notes": "v3.9.6: Fix Recovery Device resetting Tier 2+ back to Tier 1 base price across Rel@ reloads by clearing recArmed on active loop start and guarding reload wait polling."
 }
