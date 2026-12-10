@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      3.9.6
+// @version      3.9.7
 // @description  Clean Mobile HUD (Auto-Loop Time Limit, Recovery Device Standby/Auto-Wake, Room Key Gate, Tracker Deficit & Win%, LAN/HTTPS Auto-Sync).
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
@@ -22,7 +22,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '3.9.6';
+  const APP_VERSION = '3.9.7';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -615,8 +615,20 @@
       await bgSleep(70);
       const actualTotal = totalInp ? parseCurrencyNumber(totalInp.value) : NaN;
       const expectedTotal = perDozenAmt * dozBtns.length;
-      if (!Number.isFinite(actualTotal) || Math.abs(actualTotal - expectedTotal) <= chipUnit * 0.75) {
-        return { ok: true, totalStake: expectedTotal };
+      const totalMatched = totalInp
+        ? (Number.isFinite(actualTotal) && Math.abs(actualTotal - expectedTotal) <= chipUnit * 0.75)
+        : true;
+      if (totalMatched) {
+        const betReadyAt = Date.now() + 500;
+        let readyBtn = findBetButton();
+        while (readyBtn && (readyBtn.disabled || readyBtn.getAttribute('aria-disabled') === 'true') && Date.now() < betReadyAt) {
+          await bgSleep(40);
+          readyBtn = findBetButton();
+        }
+        if (readyBtn && !readyBtn.disabled && readyBtn.getAttribute('aria-disabled') !== 'true') {
+          return { ok: true, totalStake: expectedTotal };
+        }
+        return { ok: false, err: 'Bet button stayed disabled after chips' };
       }
       if (clearBtn) { clearBtn.click(); await bgSleep(70); }
     }
@@ -1853,27 +1865,46 @@
 
   async function spinRouletteAndReadResult(btn, beforeHist) {
     let sawDisabled = false;
+    let reEnabledAt = 0;
+    const beforeResEl = document.querySelector('[data-testid="result"]');
+    const beforeResText = beforeResEl ? String(beforeResEl.textContent || '').trim() : '';
+    const clickAt = Date.now();
     btn.click();
-    const deadline = Date.now() + 25000;
+    const deadline = clickAt + 22000;
     while (running && Date.now() < deadline) {
       await bgSleep(80);
-      if (btn.disabled) sawDisabled = true;
+      const isBtnDis = Boolean(btn.disabled || btn.getAttribute('aria-disabled') === 'true');
+      if (isBtnDis) {
+        sawDisabled = true;
+        reEnabledAt = 0;
+      } else if (sawDisabled && !reEnabledAt) {
+        reEnabledAt = Date.now();
+      }
       const cur = readRouletteHistory();
       const listChanged =
         cur.count !== beforeHist.count ||
         cur.topEl !== beforeHist.topEl ||
         cur.nums.join(',') !== beforeHist.nums.join(',');
-      if (listChanged && !btn.disabled && cur.nums.length > 0) {
+      if (listChanged && !isBtnDis && cur.nums.length > 0) {
         return { landed: cur.nums[0], hist: cur };
       }
-      if (sawDisabled && !btn.disabled) {
-        await bgSleep(160);
-        const settled = readRouletteHistory();
-        if (settled.nums.length > 0) return { landed: settled.nums[0], hist: settled };
+      if (!sawDisabled && !listChanged && !isBtnDis && Date.now() - clickAt >= 2500) {
+        // Bet click did not register on Stake -> abort early to retry same step cleanly
+        return null;
+      }
+      if (sawDisabled && !isBtnDis) {
         const resEl = document.querySelector('[data-testid="result"]');
-        const rNum = parseInt(String(resEl ? resEl.textContent : '').trim(), 10);
-        if (Number.isFinite(rNum) && rNum >= 0 && rNum <= 36) {
-          return { landed: rNum, hist: { nums: [rNum, ...beforeHist.nums], topEl: settled.topEl, count: settled.count } };
+        const rTxt = resEl ? String(resEl.textContent || '').trim() : '';
+        const resChanged = Boolean(resEl && (resEl !== beforeResEl || (rTxt && rTxt !== beforeResText)));
+        if (resChanged) {
+          const rNum = parseInt(rTxt, 10);
+          if (Number.isFinite(rNum) && rNum >= 0 && rNum <= 36) {
+            return { landed: rNum, hist: cur.nums.length > 0 ? cur : { nums: [rNum, ...beforeHist.nums], topEl: cur.topEl, count: cur.count } };
+          }
+        }
+        // Wait max 1200ms after button re-enables for last-bets DOM to settle; NEVER return stale beforeHist.nums[0]!
+        if (reEnabledAt && Date.now() - reEnabledAt >= 1200) {
+          return null;
         }
       }
     }
@@ -1936,14 +1967,15 @@
       if (!running) { roundInFlight = false; break; }
       if (!placed.ok || btn.disabled) {
         roundInFlight = false;
+        cachedBetBtn = null;
         noRollCount += 1;
-        if (noRollCount >= 3) {
+        if (noRollCount >= 5) {
           running = false;
           sess.reloadWatchdogActive = !cfg.disableLoopOnReload && !sess.waitingDeficitResume;
           $('sd-status').textContent = placed.err || 'Stopped: Bet disabled / Out of balance';
           break;
         }
-        $('sd-status').textContent = `${placed.err || 'Bet disabled'} (${noRollCount}/3)...`;
+        $('sd-status').textContent = `${placed.err || 'Bet disabled'} — retrying Step ${played} (${noRollCount}/5)...`;
         await bgSleep(700);
         continue;
       }
@@ -1952,15 +1984,16 @@
       if (!running) { roundInFlight = false; break; }
       if (!spin) {
         roundInFlight = false;
+        cachedBetBtn = null;
         noRollCount += 1;
-        if (noRollCount >= 3) {
+        if (noRollCount >= 5) {
           running = false;
           sess.reloadWatchdogActive = !cfg.disableLoopOnReload && !sess.waitingDeficitResume;
-          $('sd-status').textContent = 'Roulette spin timeout — Watchdog armed';
+          $('sd-status').textContent = 'Roulette bet did not settle — Watchdog armed';
           break;
         }
-        $('sd-status').textContent = `No spin result (${noRollCount}/3) — retrying`;
-        await bgSleep(1000);
+        $('sd-status').textContent = `No spin on Step ${played} (${noRollCount}/5) — retrying SAME Step...`;
+        await bgSleep(600);
         continue;
       }
 
