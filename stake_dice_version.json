@@ -1,8 +1,8 @@
 {
-  "version": "4.0.0",
-  "script_version": "4.0.0",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.0.0/StakeDiceOverlay.exe",
+  "version": "4.1.0",
+  "script_version": "4.1.0",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.1.0/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "61b54b6943b5da324dc8e1f2a2e7ed06704f376e2378d18562f4efbbbbc697f3",
-  "notes": "v4.0.0: Add Stake Architecture Rule + Dynamic Adaptive Strategy (Step->Wait-B->Wait-BB), Deep-Step Payout Shift, 50-Roll Win-Rate Brake, Roll Side Flip, Pace Jitter, Trailing Profit Lock & Host Pattern Split."
+  "sha256": "78a480f184d8ea1aa7d7dad0ca20baa9ecbf02de44eb6fad97d560040c603a26",
+  "notes": "v4.1.0: Universal Roll Over/Under Rotation (Off / N Rounds / N Mins + Low 0.1 Toggle), Wait-B Dynamic Method, and Solo Tier-2 Speedup Fix."
 }

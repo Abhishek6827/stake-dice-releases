@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      4.0.0
-// @description  Dynamic Adaptive Progression (Step + Wait-B/BB + Deep Payout Shift + Live Win-Rate Brake + Roll Over/Under Flip + Pace Jitter + Trailing Lock + Tracker Pattern Split).
+// @version      4.1.0
+// @description  Roll Over/Under Toggle (Rounds vs Mins + Low 0.1 Switch), Wait-B Dynamic Method, Solo Tier-2 Speed Fix, Deep Payout Shift, Trailing Lock & LAN Sync.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
 // @run-at       document-idle
@@ -22,7 +22,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '4.0.0';
+  const APP_VERSION = '4.1.0';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -191,13 +191,30 @@
     winBrakePct: 0,
     jitterPct: 0,
     trailLockPct: 0,
+    sideMode: 'off',
+    sideVal: '5',
+    sideFlipLow: true,
   };
+
+  const SIDE_MODE_LABELS = {
+    off: 'O/U: Fixed',
+    rounds: 'O/U: Rounds',
+    minutes: 'O/U: Mins',
+  };
+
+  function normalizeSideMode(raw) {
+    const k = String(raw || '').toLowerCase();
+    if (k.includes('round')) return 'rounds';
+    if (k.includes('min') || k.includes('time')) return 'minutes';
+    return 'off';
+  }
 
   const STRATEGY_LABELS = {
     multiplier: 'Multiplier (4x / Custom)',
     tiered_recovery: 'Tiered Recovery (Multi-Tier)',
     wait_b_trigger: 'Wait-B Trigger (0.1 -> Step)',
     wait_b_aa: 'Wait-B on AA (2-Loss -> Low)',
+    wait_b_dynamic: 'Wait-B Dynamic (O/U + Custom)',
     dynamic_adaptive: 'Dynamic (Step + Live Guard)',
     fibonacci: 'Fibonacci (Low Risk)',
     dalembert: "D'Alembert (+1 Base)",
@@ -205,10 +222,13 @@
   };
 
   function isTieredStrat(s) {
-    return s === 'tiered_recovery' || s === 'wait_b_trigger' || s === 'wait_b_aa' || s === 'dynamic_adaptive';
+    return s === 'tiered_recovery' || s === 'wait_b_trigger' || s === 'wait_b_aa' || s === 'wait_b_dynamic' || s === 'dynamic_adaptive';
   }
   function isScoutStrat(s) {
-    return s === 'wait_b_trigger' || s === 'wait_b_aa' || s === 'dynamic_adaptive';
+    return s === 'wait_b_trigger' || s === 'wait_b_aa' || s === 'wait_b_dynamic' || s === 'dynamic_adaptive';
+  }
+  function isCustomDynamicStrat(s) {
+    return s === 'dynamic_adaptive' || s === 'wait_b_dynamic';
   }
 
   function isEffectiveTiered(c = cfg) {
@@ -341,6 +361,9 @@
       winBrakePct: RESET_DEFAULTS.winBrakePct,
       jitterPct: RESET_DEFAULTS.jitterPct,
       trailLockPct: RESET_DEFAULTS.trailLockPct,
+      sideMode: RESET_DEFAULTS.sideMode,
+      sideVal: RESET_DEFAULTS.sideVal,
+      sideFlipLow: RESET_DEFAULTS.sideFlipLow,
       isRecovery: false,
       minActiveEnabled: false,
       minActiveDevices: 2,
@@ -410,6 +433,8 @@
       rollingOutcomes: [],
       winBrakeActive: false,
       rollSide: 'over',
+      sideRoundCount: 0,
+      sideLastFlipActiveSec: 0,
       peakGoalProfit: 0,
       patTag: '',
       rounds: 0,
@@ -502,30 +527,57 @@
     return cachedMultInput;
   }
 
+  function detectDiceCurrentSide() {
+    const rev = document.querySelector('button[data-testid="reverse-button"]');
+    if (rev && !root.contains(rev)) {
+      const rt = String(rev.textContent || '').toLowerCase();
+      if (rt.includes('under')) return 'under';
+      if (rt.includes('over')) return 'over';
+      const boxTxt = String((rev.parentElement && rev.parentElement.parentElement && rev.parentElement.parentElement.textContent) || '').toLowerCase();
+      if (boxTxt.includes('roll under')) return 'under';
+      if (boxTxt.includes('roll over')) return 'over';
+    }
+    const els = Array.from(document.querySelectorAll('label, span, div, button'));
+    for (const el of els) {
+      if (root.contains(el) || el.children.length > 1) continue;
+      const t = String(el.textContent || '').trim();
+      if (/^roll\s*under$/i.test(t)) return 'under';
+      if (/^roll\s*over$/i.test(t)) return 'over';
+    }
+    return '';
+  }
+
   function findRollSideToggleBtn() {
     const rev = document.querySelector('button[data-testid="reverse-button"]');
     if (rev && !root.contains(rev)) return rev;
     const btns = Array.from(document.querySelectorAll('button')).filter((el) => {
       if (root.contains(el)) return false;
       const t = String(el.textContent || '').trim();
-      return /\broll\s*(over|under)\b/i.test(t) && t.length < 40;
+      return /\broll\s*(over|under)\b/i.test(t) && t.length < 48;
     });
-    return btns.length ? btns[0] : null;
+    if (btns.length) return btns[0];
+    const lbls = Array.from(document.querySelectorAll('label, span, div')).filter((el) => {
+      if (root.contains(el) || el.children.length > 1) return false;
+      return /^roll\s*(over|under)$/i.test(String(el.textContent || '').trim());
+    });
+    for (const el of lbls) {
+      let box = el.parentElement;
+      for (let d = 0; d < 3 && box; d++) {
+        const b = box.querySelector('button');
+        if (b && !root.contains(b)) return b;
+        box = box.parentElement;
+      }
+    }
+    return null;
   }
 
   async function syncDiceRollSide(wantSide) {
     const btn = findRollSideToggleBtn();
     if (!btn) return false;
-    const txt = String(btn.textContent || '').toLowerCase();
-    let curSide = txt.includes('under') ? 'under' : (txt.includes('over') ? 'over' : '');
-    if (!curSide) {
-      const parentTxt = String((btn.parentElement && btn.parentElement.textContent) || '').toLowerCase();
-      if (parentTxt.includes('roll under')) curSide = 'under';
-      else if (parentTxt.includes('roll over')) curSide = 'over';
-    }
+    const curSide = detectDiceCurrentSide();
     if (curSide && curSide !== wantSide) {
       btn.click();
-      await bgSleep(70);
+      await bgSleep(75);
       return true;
     }
     return false;
@@ -924,13 +976,20 @@
             Low <input id="sd-low" value="${cfg.lowBet || '0.1'}" style="width:46px;background:#1e293b;color:#34d399;border:0;padding:3px;border-radius:4px;text-align:center;">
           </label>
         </div>
-        <div id="sd-dyn-dice-wrap" style="display:${isRouletteActive() ? 'none' : 'grid'};grid-template-columns:1fr 1fr 1fr 1fr;gap:4px;margin-top:4px;">
+        <div id="sd-side-wrap" style="display:${isRouletteActive() ? 'none' : 'flex'};gap:4px;margin-top:4px;align-items:center;">
+          <select id="sd-sidemode" title="Mutual Exclusive Over/Under Mode (Off / Rounds / Mins)" style="flex:1;background:#1e293b;color:#c084fc;border:1px solid #334155;border-radius:4px;padding:3px;font-weight:700;">
+            ${Object.entries(SIDE_MODE_LABELS).map(([k, v]) => `<option value="${k}" ${normalizeSideMode(cfg.sideMode) === k ? 'selected' : ''}>${v}</option>`).join('')}
+          </select>
+          <input id="sd-sideval" value="${cfg.sideVal ?? '5'}" title="Rounds count OR Minutes interval" style="width:44px;background:#1e293b;color:#f8fafc;border:0;padding:3px;border-radius:4px;text-align:center;" ${normalizeSideMode(cfg.sideMode) === 'off' ? 'disabled' : ''}>
+          <button id="sd-sidelow" type="button" title="Also flip / count Low 0.1 Scout bets" style="background:${cfg.sideFlipLow ? '#7c3aed' : '#1e293b'};color:${cfg.sideFlipLow ? '#ffffff' : '#94a3b8'};border:1px solid #475569;padding:3px 6px;border-radius:4px;font-weight:700;cursor:pointer;">Low: ${cfg.sideFlipLow ? 'ON' : 'OFF'}</button>
+        </div>
+        <div id="sd-dyn-dice-wrap" style="display:${(!isRouletteActive() && isCustomDynamicStrat(cfg.strategy)) ? 'grid' : 'none'};grid-template-columns:1fr 1fr 1fr 1fr;gap:4px;margin-top:4px;">
           <label title="Deep Step Payout Shift start step (0 = Off)">Deep@ <input id="sd-dstep" value="${cfg.deepShiftStep ?? '0'}" style="width:100%;background:#1e293b;color:#38bdf8;border:0;padding:3px;border-radius:4px;"></label>
           <label title="Deep Step Game Multiplier (e.g. 2.0)">DeepX <input id="sd-dpayout" value="${cfg.deepPayout ?? '2.0'}" style="width:100%;background:#1e293b;color:#67e8f9;border:0;padding:3px;border-radius:4px;"></label>
           <label title="Deep Step Loss Multiplier (e.g. 2.2)">DMult <input id="sd-dmult" value="${cfg.deepLossMult ?? '2.2'}" style="width:100%;background:#1e293b;color:#a7f3d0;border:0;padding:3px;border-radius:4px;"></label>
           <label title="Flip Roll Over/Under every N losses (0 = Off)">Flip@ <input id="sd-flip" value="${cfg.flipOnLosses ?? '0'}" style="width:100%;background:#1e293b;color:#c084fc;border:0;padding:3px;border-radius:4px;"></label>
         </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;margin-top:4px;">
+        <div id="sd-dyn-guards-wrap" style="display:${(!isRouletteActive() && isCustomDynamicStrat(cfg.strategy)) ? 'grid' : 'none'};grid-template-columns:1fr 1fr 1fr;gap:4px;margin-top:4px;">
           <label title="Rolling 50-roll Win-Rate Brake drop % (0 = Off, e.g. 10)">Brake% <input id="sd-brake" value="${cfg.winBrakePct ?? '0'}" style="width:100%;background:#1e293b;color:#fb923c;border:0;padding:3px;border-radius:4px;"></label>
           <label title="Interval Jitter +/- % (0 = Off, e.g. 25)">Jit% <input id="sd-jit" value="${cfg.jitterPct ?? '0'}" style="width:100%;background:#1e293b;color:#93c5fd;border:0;padding:3px;border-radius:4px;"></label>
           <label title="Trailing Profit Lock % of peak profit (0 = Off, e.g. 75)">Trail% <input id="sd-trail" value="${cfg.trailLockPct ?? '0'}" style="width:100%;background:#1e293b;color:#fbbf24;border:0;padding:3px;border-radius:4px;"></label>
@@ -1131,11 +1190,32 @@
     b.style.borderColor = cfg.isRecovery ? '#f472b6' : '#475569';
   }
 
+  function updateSideLowBtn() {
+    const b = $('sd-sidelow');
+    if (!b) return;
+    const isOff = normalizeSideMode(cfg.sideMode) === 'off';
+    b.disabled = isOff;
+    b.textContent = `Low: ${cfg.sideFlipLow ? 'ON' : 'OFF'}`;
+    b.style.opacity = isOff ? '0.45' : '1';
+    b.style.background = cfg.sideFlipLow ? '#7c3aed' : '#1e293b';
+    b.style.color = cfg.sideFlipLow ? '#ffffff' : '#94a3b8';
+  }
+
   function applyGameModeVisibility() {
     const isRlt = isRouletteActive();
+    const isDyn = !isRlt && isCustomDynamicStrat(cfg.strategy);
+    const sMode = normalizeSideMode(cfg.sideMode);
     if ($('sd-gmult-wrap')) $('sd-gmult-wrap').style.display = isRlt ? 'none' : '';
     if ($('sd-strat')) $('sd-strat').style.display = isRlt ? 'none' : '';
-    if ($('sd-dyn-dice-wrap')) $('sd-dyn-dice-wrap').style.display = isRlt ? 'none' : 'grid';
+    if ($('sd-side-wrap')) $('sd-side-wrap').style.display = isRlt ? 'none' : 'flex';
+    if ($('sd-sideval')) {
+      $('sd-sideval').disabled = isRlt || sMode === 'off';
+      $('sd-sideval').style.opacity = sMode === 'off' ? '0.45' : '1';
+      $('sd-sideval').placeholder = sMode === 'minutes' ? 'Mins' : 'Rnds';
+    }
+    updateSideLowBtn();
+    if ($('sd-dyn-dice-wrap')) $('sd-dyn-dice-wrap').style.display = isDyn ? 'grid' : 'none';
+    if ($('sd-dyn-guards-wrap')) $('sd-dyn-guards-wrap').style.display = isDyn ? 'grid' : 'none';
     if ($('sd-tiers-wrap')) $('sd-tiers-wrap').style.display = isEffectiveTiered() ? 'flex' : 'none';
     if ($('sd-low-wrap')) $('sd-low-wrap').style.display = isEffectiveScout() ? 'flex' : 'none';
   }
@@ -1158,6 +1238,9 @@
     if (hc.win_brake_pct !== undefined) { cfg.winBrakePct = Math.max(0, parseInt(hc.win_brake_pct, 10) || 0); if ($('sd-brake')) $('sd-brake').value = String(cfg.winBrakePct); }
     if (hc.jitter_pct !== undefined) { cfg.jitterPct = Math.max(0, parseInt(hc.jitter_pct, 10) || 0); if ($('sd-jit')) $('sd-jit').value = String(cfg.jitterPct); }
     if (hc.trail_lock_pct !== undefined) { cfg.trailLockPct = Math.max(0, parseInt(hc.trail_lock_pct, 10) || 0); if ($('sd-trail')) $('sd-trail').value = String(cfg.trailLockPct); }
+    if (hc.side_mode !== undefined) { cfg.sideMode = normalizeSideMode(hc.side_mode); if ($('sd-sidemode')) $('sd-sidemode').value = cfg.sideMode; }
+    if (hc.side_val !== undefined) { cfg.sideVal = String(hc.side_val ?? '5'); if ($('sd-sideval')) $('sd-sideval').value = cfg.sideVal; }
+    if (hc.side_flip_low !== undefined) { cfg.sideFlipLow = Boolean(hc.side_flip_low); }
     if (hc.reload_at_step !== undefined) { cfg.reloadAtStep = Math.max(0, parseInt(hc.reload_at_step, 10) || 0); $('sd-rel').value = String(cfg.reloadAtStep); }
     if (hc.reload_wait_seconds !== undefined) { cfg.reloadWaitSec = Math.max(0, parseFloat(hc.reload_wait_seconds) || 0); $('sd-rwait').value = String(cfg.reloadWaitSec); }
     if (hc.max_run_minutes !== undefined) { cfg.maxRunMinutes = String(hc.max_run_minutes ?? '0'); if ($('sd-time')) $('sd-time').value = cfg.maxRunMinutes; }
@@ -1298,7 +1381,7 @@
       if (remSeq > (Number(sess.syncResetSeq) || 0)) {
         Object.assign(sess, {
           currentStep: 1, tier: 1, waitingForB: false, scoutWinsRemaining: 0, scoutWinsTarget: 0, aaLossStreak: 0,
-          rollingOutcomes: [], winBrakeActive: false, rollSide: 'over', peakGoalProfit: 0,
+          rollingOutcomes: [], winBrakeActive: false, rollSide: 'over', sideRoundCount: 0, sideLastFlipActiveSec: 0, peakGoalProfit: 0,
           tierLossAccum: 0, recoveryDeficit: 0,
           rounds: 0, wins: 0, losses: 0, resets: 0, curLossStreak: 0, longestLossStreak: 0,
           activeSeconds: 0, timerBaseline: 0, timerCompleted: false, lastTimerStr: '', sessionProfit: 0, goalBaseline: 0, goalCompleted: false, lastGoalStr: '',
@@ -1426,7 +1509,7 @@
       if (sess.currentStep >= 3) return 1;
       return 0;
     }
-    if (cfg.strategy === 'wait_b_trigger') return 1;
+    if (cfg.strategy === 'wait_b_trigger' || cfg.strategy === 'wait_b_dynamic') return 1;
     if (cfg.strategy === 'wait_b_aa') {
       sess.aaLossStreak = (Number(sess.aaLossStreak) || 0) + 1;
       if (sess.aaLossStreak >= 2) {
@@ -1456,13 +1539,54 @@
     return null;
   }
 
+  function checkAndApplySideTimeFlip(curActSec, isScout = false) {
+    if (isRouletteActive()) return false;
+    if (normalizeSideMode(cfg.sideMode) !== 'minutes') return false;
+    if (isScout && !cfg.sideFlipLow) return false;
+    const mins = parseFloat(cfg.sideVal) || 0;
+    const limS = mins > 0 ? mins * 60.0 : 0;
+    if (limS <= 0) return false;
+    if ((curActSec - (Number(sess.sideLastFlipActiveSec) || 0)) >= limS) {
+      sess.rollSide = sess.rollSide === 'under' ? 'over' : 'under';
+      sess.sideLastFlipActiveSec = curActSec;
+      sess.sideRoundCount = 0;
+      return true;
+    }
+    return false;
+  }
+
+  function advanceSideOnRound(isScout = false) {
+    if (isRouletteActive()) return false;
+    if (normalizeSideMode(cfg.sideMode) !== 'rounds') return false;
+    if (isScout && !cfg.sideFlipLow) return false;
+    sess.sideRoundCount = (Number(sess.sideRoundCount) || 0) + 1;
+    const need = Math.max(1, parseInt(cfg.sideVal || '1', 10) || 1);
+    if (sess.sideRoundCount >= need) {
+      sess.rollSide = sess.rollSide === 'under' ? 'over' : 'under';
+      sess.sideRoundCount = 0;
+      return true;
+    }
+    return false;
+  }
+
+  function hasOtherOnlinePeers() {
+    if (!syncOnline || !latestSnap || !latestSnap.ok || !Array.isArray(latestSnap.device_tracker)) {
+      return Boolean(syncOnline && syncDevs >= 2);
+    }
+    return latestSnap.device_tracker.some(
+      (r) => r && r.online && String(r.device_id || '') !== deviceId && (Boolean(r.running) || Boolean(r.rec_wait) || Boolean(r.is_recovery))
+    );
+  }
+
   function getLivePatTag() {
     const parts = [];
     if (sess.patTag) parts.push(String(sess.patTag));
     else if (cfg.strategy === 'dynamic_adaptive') parts.push('DYN');
+    else if (cfg.strategy === 'wait_b_dynamic') parts.push('WB-DYN');
     if (sess.winBrakeActive) parts.push('BRK');
     if (sess.waitingForB && Number(sess.scoutWinsRemaining) >= 2) parts.push('BB');
-    if (!isRouletteActive() && sess.rollSide === 'under') parts.push('U');
+    const sActive = normalizeSideMode(cfg.sideMode) !== 'off' || (parseInt(cfg.flipOnLosses || '0', 10) || 0) > 0;
+    if (!isRouletteActive() && sActive) parts.push(sess.rollSide === 'under' ? 'U71' : 'O29');
     return parts.join('|').slice(0, 16);
   }
 
@@ -1814,6 +1938,8 @@
     cfg.flipOnLosses = Math.max(0, parseInt(($('sd-flip') ? $('sd-flip').value : cfg.flipOnLosses) || '0', 10) || 0);
     cfg.winBrakePct = Math.max(0, parseInt(($('sd-brake') ? $('sd-brake').value : cfg.winBrakePct) || '0', 10) || 0);
     cfg.jitterPct = Math.max(0, parseInt(($('sd-jit') ? $('sd-jit').value : cfg.jitterPct) || '0', 10) || 0);
+    if ($('sd-sidemode')) cfg.sideMode = normalizeSideMode($('sd-sidemode').value);
+    if ($('sd-sideval')) cfg.sideVal = String($('sd-sideval').value || '5').trim() || '5';
     cfg.trailLockPct = Math.max(0, parseInt(($('sd-trail') ? $('sd-trail').value : cfg.trailLockPct) || '0', 10) || 0);
     cfg.reloadAtStep = Math.max(0, parseInt($('sd-rel').value || '0', 10) || 0);
     cfg.reloadWaitSec = Math.max(0, Math.min(600, parseFloat($('sd-rwait').value || '10') || 0));
@@ -1838,12 +1964,30 @@
     saveState();
   };
 
-  ['sd-base', 'sd-gmult', 'sd-mult', 'sd-steps', 'sd-tiers', 'sd-tmult', 'sd-low', 'sd-swstep', 'sd-amult', 'sd-dstep', 'sd-dpayout', 'sd-dmult', 'sd-flip', 'sd-brake', 'sd-jit', 'sd-trail', 'sd-rel', 'sd-rwait', 'sd-time', 'sd-int', 'sd-goal', 'sd-sl', 'sd-strat', 'sd-game', 'sd-room'].forEach((id) => {
+  ['sd-base', 'sd-gmult', 'sd-mult', 'sd-steps', 'sd-tiers', 'sd-tmult', 'sd-low', 'sd-swstep', 'sd-amult', 'sd-sidemode', 'sd-sideval', 'sd-dstep', 'sd-dpayout', 'sd-dmult', 'sd-flip', 'sd-brake', 'sd-jit', 'sd-trail', 'sd-rel', 'sd-rwait', 'sd-time', 'sd-int', 'sd-goal', 'sd-sl', 'sd-strat', 'sd-game', 'sd-room'].forEach((id) => {
     const el = $(id);
     if (!el) return;
     el.addEventListener('change', syncInputs);
     if (el.tagName === 'INPUT') el.addEventListener('input', syncInputs);
   });
+  if ($('sd-sidemode')) {
+    $('sd-sidemode').addEventListener('change', () => {
+      if (normalizeSideMode($('sd-sidemode').value) === 'minutes') {
+        sess.sideLastFlipActiveSec = currentActiveSec();
+        sess.sideRoundCount = 0;
+        saveState();
+      }
+    });
+  }
+  if ($('sd-sidelow')) {
+    $('sd-sidelow').onclick = () => {
+      if (normalizeSideMode(cfg.sideMode) === 'off') return;
+      cfg.sideFlipLow = !cfg.sideFlipLow;
+      updateSideLowBtn();
+      saveState();
+      render();
+    };
+  }
   if ($('sd-rec')) {
     $('sd-rec').onclick = () => {
       cfg.isRecovery = !cfg.isRecovery;
@@ -1978,7 +2122,7 @@
       const qAmt = computeStepStr(cfg, sess.currentStep, effTier);
       const actTag = cfg.strategy === 'dynamic_adaptive'
         ? 'Dynamic'
-        : (cfg.strategy === 'wait_b_aa' ? 'Wait-AA' : 'Wait-B');
+        : (cfg.strategy === 'wait_b_dynamic' ? 'WaitB-Dyn' : (cfg.strategy === 'wait_b_aa' ? 'Wait-AA' : 'Wait-B'));
       const remB = Math.max(1, Number(sess.scoutWinsRemaining) || 1);
       const tgtB = Math.max(remB, Number(sess.scoutWinsTarget) || 1);
       const bLbl = tgtB > 1 ? `WAIT-BB(${tgtB - remB}/${tgtB})` : 'WAIT-B';
@@ -1993,7 +2137,21 @@
     const tag = isTiered ? ` (T${sess.tier}/${maxT}${sess.waitingForB ? ' WAIT-B' : ''})` : '';
     const actPayout = effectivePayoutStr(cfg, sess.currentStep, Boolean(sess.waitingForB));
     const payTag = (!isRouletteActive() && actPayout !== String(cfg.gameMult || '1.3944')) ? ` @${actPayout}x` : '';
-    const sideTag = (!isRouletteActive() && sess.rollSide === 'under') ? ' [UNDER]' : '';
+    const sModeNow = normalizeSideMode(cfg.sideMode);
+    let sideTag = '';
+    if (!isRouletteActive() && (sModeNow !== 'off' || (parseInt(cfg.flipOnLosses || '0', 10) || 0) > 0 || sess.rollSide === 'under')) {
+      const sLbl = sess.rollSide === 'under' ? 'UNDER' : 'OVER';
+      if (sModeNow === 'rounds') {
+        const needR = Math.max(1, parseInt(cfg.sideVal || '1', 10) || 1);
+        sideTag = ` [${sLbl} ${Math.min(needR, Number(sess.sideRoundCount) || 0)}/${needR}]`;
+      } else if (sModeNow === 'minutes') {
+        const sLim = Math.max(6, (parseFloat(cfg.sideVal) || 5) * 60);
+        const sEl = Math.max(0, currentActiveSec() - (Number(sess.sideLastFlipActiveSec) || 0));
+        sideTag = ` [${sLbl} ${formatDuration(Math.min(sLim, sEl))}/${formatDuration(sLim)}]`;
+      } else {
+        sideTag = ` [${sLbl}]`;
+      }
+    }
     const rTag = isRouletteActive()
       ? (Array.isArray(sess.rDozens) && sess.rDozens.length === 2 ? ` | Doz: ${dozenLabel(sess.rDozens[0])}+${dozenLabel(sess.rDozens[1])}` : (sess.rScoutActive ? ' | 3-Doz Scout' : ' | Doz Ready'))
       : '';
@@ -2055,7 +2213,7 @@
     const resetBal = findLiveBalanceStr() || '';
     Object.assign(sess, {
       currentStep: 1, tier: 1, waitingForB: false, scoutWinsRemaining: 0, scoutWinsTarget: 0, aaLossStreak: 0,
-      rollingOutcomes: [], winBrakeActive: false, rollSide: 'over', peakGoalProfit: 0, patTag: '',
+      rollingOutcomes: [], winBrakeActive: false, rollSide: 'over', sideRoundCount: 0, sideLastFlipActiveSec: 0, peakGoalProfit: 0, patTag: '',
       tierLossAccum: 0, recoveryDeficit: 0,
       rounds: 0, wins: 0, losses: 0, resets: 0, curLossStreak: 0, longestLossStreak: 0,
       activeSeconds: 0, timerBaseline: 0, timerCompleted: false, lastTimerStr: '', sessionProfit: 0, goalBaseline: 0, goalCompleted: false, lastGoalStr: '',
@@ -2162,8 +2320,9 @@
         await bgSleep(700);
         continue;
       }
-      if ((sess.tier >= 2 || cfg.isRecovery) && cfg.syncUrl) {
-        const snapPre = await gmJson(buildSyncStateUrl(cfg.syncUrl), 'GET', null, 5000);
+      if (cfg.syncUrl && (cfg.isRecovery || (sess.tier >= 2 && hasOtherOnlinePeers()))) {
+        const tPre = cfg.syncUrl.startsWith('https://') ? 2200 : 1200;
+        const snapPre = await gmJson(buildSyncStateUrl(cfg.syncUrl), 'GET', null, tPre);
         const oldT = sess.tier;
         applyUniversalSnapshot(snapPre, true);
         if (!running) break;
@@ -2410,7 +2569,7 @@
           timer_elapsed: timerLimitSec() > 0 ? Math.min(timerLimitSec(), timerElapsedSec(currentActiveSec(), running ? null : cfg.maxRunMinutes)) : 0,
           decimals: dec,
         };
-        if (hitMaxTierStop || sess.tier >= 2 || cfg.isRecovery) {
+        if (hitMaxTierStop || cfg.isRecovery || (sess.tier >= 2 && hasOtherOnlinePeers())) {
           let snap = await gmJson(`${cfg.syncUrl}/sync/event`, 'POST', evPayload, 2500);
           if ((!snap || !snap.ok) && hitMaxTierStop) {
             await bgSleep(350);
@@ -2537,14 +2696,17 @@
           await bgSleep(80);
           needsGameMult = false;
         }
-        if ((parseInt(cfg.flipOnLosses || '0', 10) || 0) > 0) {
+        checkAndApplySideTimeFlip(currentActiveSec(), Boolean(sess.waitingForB));
+        const sModePre = normalizeSideMode(cfg.sideMode);
+        if (sModePre !== 'off' || (parseInt(cfg.flipOnLosses || '0', 10) || 0) > 0) {
           await syncDiceRollSide(sess.rollSide === 'under' ? 'under' : 'over');
         }
       }
 
-      if ((sess.tier >= 2 || cfg.isRecovery) && cfg.syncUrl) {
-        $('sd-status').textContent = 'Checking LAN Universal Deficit (5s)...';
-        const snapPre = await gmJson(buildSyncStateUrl(cfg.syncUrl), 'GET', null, 5000);
+      if (cfg.syncUrl && (cfg.isRecovery || (sess.tier >= 2 && hasOtherOnlinePeers() && !Boolean(sess.waitingForB)))) {
+        const tPre = cfg.syncUrl.startsWith('https://') ? 2200 : 1200;
+        $('sd-status').textContent = 'Checking LAN Universal Deficit...';
+        const snapPre = await gmJson(buildSyncStateUrl(cfg.syncUrl), 'GET', null, tPre);
         const oldT = sess.tier;
         applyUniversalSnapshot(snapPre, true);
         if (!running) break;
@@ -2621,6 +2783,7 @@
           sess.scoutWinsRemaining = Math.max(1, Number(sess.scoutWinsTarget) || 1);
           $('sd-status').textContent = `Scout A on ${betStr} — resetting Wait-${(sess.scoutWinsTarget || 1) > 1 ? 'BB' : 'B'}`;
         }
+        advanceSideOnRound(true);
       } else {
         updateRollingBrake(after.isWin);
         sess.rounds += 1;
@@ -2702,6 +2865,7 @@
             armScout(2);
           }
         }
+        advanceSideOnRound(false);
       }
 
       if (hitMaxTierStop) {
@@ -2746,7 +2910,7 @@
           timer_elapsed: timerLimitSec() > 0 ? Math.min(timerLimitSec(), timerElapsedSec(currentActiveSec(), running ? null : cfg.maxRunMinutes)) : 0,
           decimals: dec,
         };
-        if (hitMaxTierStop || sess.tier >= 2 || cfg.isRecovery) {
+        if (hitMaxTierStop || cfg.isRecovery || (sess.tier >= 2 && hasOtherOnlinePeers())) {
           let snap = await gmJson(`${cfg.syncUrl}/sync/event`, 'POST', evPayload, 2500);
           if ((!snap || !snap.ok) && hitMaxTierStop) {
             await bgSleep(350);
