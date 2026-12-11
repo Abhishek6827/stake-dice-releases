@@ -1,8 +1,8 @@
 {
-  "version": "3.9.7",
-  "script_version": "3.9.7",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v3.9.7/StakeDiceOverlay.exe",
+  "version": "4.0.0",
+  "script_version": "4.0.0",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.0.0/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "cc9862150043e629e9e00f24c287c6ff9300cbfc8877ee26be56a0dfab36f50d",
-  "notes": "v3.9.7: Fix Roulette unplaced-bet hang (25s) and fake step escalation from stale history read; abort dropped clicks after 2.5s and retry exact same step safely."
+  "sha256": "61b54b6943b5da324dc8e1f2a2e7ed06704f376e2378d18562f4efbbbbc697f3",
+  "notes": "v4.0.0: Add Stake Architecture Rule + Dynamic Adaptive Strategy (Step->Wait-B->Wait-BB), Deep-Step Payout Shift, 50-Roll Win-Rate Brake, Roll Side Flip, Pace Jitter, Trailing Profit Lock & Host Pattern Split."
 }
