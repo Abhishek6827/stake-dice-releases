@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      4.1.0
-// @description  Roll Over/Under Toggle (Rounds vs Mins + Low 0.1 Switch), Wait-B Dynamic Method, Solo Tier-2 Speed Fix, Deep Payout Shift, Trailing Lock & LAN Sync.
+// @version      4.2.0
+// @description  Wait-B Base Step 0->1 Repeat (Trigger & Dynamic), Exact reverse-roll Over/Under Selector Fix, Solo Tier-2 Speed, Deep Payout Shift & LAN Sync.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
 // @run-at       document-idle
@@ -22,7 +22,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '4.1.0';
+  const APP_VERSION = '4.2.0';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -227,6 +227,12 @@
   function isScoutStrat(s) {
     return s === 'wait_b_trigger' || s === 'wait_b_aa' || s === 'wait_b_dynamic' || s === 'dynamic_adaptive';
   }
+  function hasStepZeroRepeat(s) {
+    return s === 'wait_b_trigger' || s === 'wait_b_dynamic';
+  }
+  function initialStepForStrategy(s, gm = cfg.gameMode) {
+    return normalizeGameMode(gm) !== 'roulette' && hasStepZeroRepeat(s) ? 0 : 1;
+  }
   function isCustomDynamicStrat(s) {
     return s === 'dynamic_adaptive' || s === 'wait_b_dynamic';
   }
@@ -245,7 +251,7 @@
     const baseP = String(c.gameMult || '1.3944').trim() || '1.3944';
     if (isScout) return baseP;
     const deepStep = Math.max(0, parseInt(c.deepShiftStep || '0', 10) || 0);
-    const step = Math.max(1, stepIndex | 0);
+    const step = (stepIndex | 0) <= 0 ? 1 : (stepIndex | 0);
     if (deepStep > 0 && step >= deepStep) {
       const dp = String(c.deepPayout || '2.0').trim();
       if ((parseFloat(dp) || 0) >= 1.02) return dp;
@@ -298,7 +304,7 @@
     const deepStep = normalizeGameMode(cfg.gameMode) === 'roulette' ? 0 : Math.max(0, parseInt(cfg.deepShiftStep || '0', 10) || 0);
     const deepMult = parseFloat(cfg.deepLossMult) || 2.2;
     const dec = resolveDecimals(baseClean, cfg.precision);
-    const step = Math.max(1, stepIndex | 0);
+    const step = (stepIndex | 0) <= 0 ? 1 : (stepIndex | 0);
 
     function twoPhase(effBase) {
       if (deepStep > 0 && step >= deepStep) {
@@ -422,7 +428,7 @@
 
   const sess = Object.assign(
     {
-      currentStep: 1,
+      currentStep: initialStepForStrategy(cfg.strategy, cfg.gameMode),
       tier: 1,
       tierLossAccum: 0,
       recoveryDeficit: 0,
@@ -486,6 +492,10 @@
     sess.scoutWinsRemaining = 1;
     sess.scoutWinsTarget = 1;
   }
+  (() => {
+    const minS = initialStepForStrategy(cfg.strategy, cfg.gameMode);
+    if ((sess.currentStep | 0) < minS) sess.currentStep = minS;
+  })();
 
   // DOM helpers for Stake Dice (cached refs prevent full-DOM reflow storms on mobile)
   let cachedBetInput = null;
@@ -522,24 +532,39 @@
   function findMultiplierInput() {
     if (cachedMultInput && cachedMultInput.isConnected) return cachedMultInput;
     cachedMultInput =
+      document.querySelector('input[data-testid="payout"]') ||
       document.querySelector('input[data-testid="multiplier-input"]') ||
       findInputByLabel(/^\s*multiplier\s*$/i);
     return cachedMultInput;
   }
 
+  function isInsidePastBets(el) {
+    return Boolean(el && el.closest && el.closest('.past-bets, [data-testid="past-bets"]'));
+  }
+
   function detectDiceCurrentSide() {
-    const rev = document.querySelector('button[data-testid="reverse-button"]');
-    if (rev && !root.contains(rev)) {
+    const condEl = document.querySelector('[data-test-dice-condition]');
+    if (condEl && !root.contains(condEl)) {
+      const cond = String(condEl.getAttribute('data-test-dice-condition') || '').toLowerCase();
+      if (cond === 'above') return 'over';
+      if (cond === 'below') return 'under';
+    }
+    const rev = document.querySelector('input[data-testid="reverse-roll"], button[data-testid="reverse-roll"], button[data-testid="reverse-button"]');
+    if (rev && !root.contains(rev) && !isInsidePastBets(rev)) {
       const rt = String(rev.textContent || '').toLowerCase();
       if (rt.includes('under')) return 'under';
       if (rt.includes('over')) return 'over';
+      const lbl = rev.closest('label');
+      const lblTxt = String((lbl && lbl.textContent) || '').toLowerCase();
+      if (lblTxt.includes('roll under')) return 'under';
+      if (lblTxt.includes('roll over')) return 'over';
       const boxTxt = String((rev.parentElement && rev.parentElement.parentElement && rev.parentElement.parentElement.textContent) || '').toLowerCase();
       if (boxTxt.includes('roll under')) return 'under';
       if (boxTxt.includes('roll over')) return 'over';
     }
-    const els = Array.from(document.querySelectorAll('label, span, div, button'));
+    const els = Array.from(document.querySelectorAll('label, span, button'));
     for (const el of els) {
-      if (root.contains(el) || el.children.length > 1) continue;
+      if (root.contains(el) || isInsidePastBets(el) || el.children.length > 1) continue;
       const t = String(el.textContent || '').trim();
       if (/^roll\s*under$/i.test(t)) return 'under';
       if (/^roll\s*over$/i.test(t)) return 'over';
@@ -548,24 +573,28 @@
   }
 
   function findRollSideToggleBtn() {
-    const rev = document.querySelector('button[data-testid="reverse-button"]');
-    if (rev && !root.contains(rev)) return rev;
-    const btns = Array.from(document.querySelectorAll('button')).filter((el) => {
-      if (root.contains(el)) return false;
+    const rev = document.querySelector('input[data-testid="reverse-roll"], button[data-testid="reverse-roll"], button[data-testid="reverse-button"]');
+    if (rev && !root.contains(rev) && !isInsidePastBets(rev)) return rev;
+    const btns = Array.from(document.querySelectorAll('button, input[type="button"]')).filter((el) => {
+      if (root.contains(el) || isInsidePastBets(el)) return false;
       const t = String(el.textContent || '').trim();
       return /\broll\s*(over|under)\b/i.test(t) && t.length < 48;
     });
     if (btns.length) return btns[0];
-    const lbls = Array.from(document.querySelectorAll('label, span, div')).filter((el) => {
-      if (root.contains(el) || el.children.length > 1) return false;
+    const lbls = Array.from(document.querySelectorAll('label, span')).filter((el) => {
+      if (root.contains(el) || isInsidePastBets(el) || el.children.length > 2) return false;
       return /^roll\s*(over|under)$/i.test(String(el.textContent || '').trim());
     });
     for (const el of lbls) {
-      let box = el.parentElement;
-      for (let d = 0; d < 3 && box; d++) {
-        const b = box.querySelector('button');
-        if (b && !root.contains(b)) return b;
-        box = box.parentElement;
+      const ownLbl = el.closest('label');
+      if (ownLbl && !root.contains(ownLbl)) {
+        const inner = ownLbl.querySelector('input[data-testid="reverse-roll"], input[type="button"], button');
+        if (inner && !root.contains(inner) && !isInsidePastBets(inner)) return inner;
+      }
+      const footer = el.closest('.footer, [data-testid="dice-footer"]');
+      if (footer && !root.contains(footer)) {
+        const cand = footer.querySelector('input[data-testid="reverse-roll"], input[type="button"]');
+        if (cand && !root.contains(cand) && !isInsidePastBets(cand)) return cand;
       }
     }
     return null;
@@ -1260,6 +1289,11 @@
       if ($('sd-game')) $('sd-game').value = cfg.gameMode;
     }
     applyGameModeVisibility();
+    const minStep = initialStepForStrategy(cfg.strategy, cfg.gameMode);
+    if (!running) {
+      if (sess.rounds === 0 && !sess.waitingForB) sess.currentStep = minStep;
+      else if ((sess.currentStep | 0) < minStep) sess.currentStep = minStep;
+    }
     saveState();
   }
 
@@ -1371,8 +1405,9 @@
       }
     }
 
+    const minStep = initialStepForStrategy(cfg.strategy, cfg.gameMode);
     let triggerDeficitResume = false;
-    let triggerResumeMsg = 'Universal Deficit = 0! Auto-resuming Tier 1 Step 1...';
+    let triggerResumeMsg = `Universal Deficit = 0! Auto-resuming Tier 1 Step ${minStep}...`;
     if (allowStateMutate) {
       const remSeq = Number(snap.reset_seq) || 0;
       if (remSeq < (Number(sess.syncResetSeq) || 0)) {
@@ -1380,7 +1415,7 @@
       }
       if (remSeq > (Number(sess.syncResetSeq) || 0)) {
         Object.assign(sess, {
-          currentStep: 1, tier: 1, waitingForB: false, scoutWinsRemaining: 0, scoutWinsTarget: 0, aaLossStreak: 0,
+          currentStep: minStep, tier: 1, waitingForB: false, scoutWinsRemaining: 0, scoutWinsTarget: 0, aaLossStreak: 0,
           rollingOutcomes: [], winBrakeActive: false, rollSide: 'over', sideRoundCount: 0, sideLastFlipActiveSec: 0, peakGoalProfit: 0,
           tierLossAccum: 0, recoveryDeficit: 0,
           rounds: 0, wins: 0, losses: 0, resets: 0, curLossStreak: 0, longestLossStreak: 0,
@@ -1401,7 +1436,7 @@
       if (snap.last_goal_str !== undefined) sess.lastGoalStr = String(snap.last_goal_str || '');
       if (sess.tier >= 2 && sess.recoveryDeficit <= 0) {
         sess.tier = 1;
-        sess.currentStep = 1;
+        sess.currentStep = minStep;
         armScout(0);
         sess.aaLossStreak = 0;
         sess.tierLossAccum = 0;
@@ -1592,7 +1627,7 @@
 
   function resetToTier1Step1() {
     sess.tier = 1;
-    sess.currentStep = 1;
+    sess.currentStep = initialStepForStrategy(cfg.strategy, cfg.gameMode);
     armScout(0);
     sess.aaLossStreak = 0;
     sess.tierLossAccum = 0;
@@ -1735,7 +1770,8 @@
   function getLocalStepMeta() {
     const isTiered = isEffectiveTiered();
     const effTier = isTiered ? (Number(sess.tier) || 1) : 1;
-    const step = Math.max(1, Number(sess.currentStep) || 1);
+    const minStep = initialStepForStrategy(cfg.strategy, cfg.gameMode);
+    const step = Math.max(minStep, Number(sess.currentStep ?? minStep));
     return {
       step,
       tier: effTier,
@@ -1839,7 +1875,7 @@
       const earnedVal = goal > 0 ? gp : dp;
       const dpTxt = `${earnedVal > 0 ? '+' : ''}${formatNum(earnedVal, dec)}`;
       const gpPct = goal > 0 ? ` (${((earnedVal / goal) * 100).toFixed(1)}% goal)` : '';
-      const stNum = Number(r.step) || 1;
+      const stNum = r.step != null ? Math.max(0, Number(r.step)) : 1;
       const trNum = Number(r.tier) || 1;
       const stBet = esc(String(r.step_bet || '').trim());
       const patTxt = esc(String(r.pat_tag || '').trim());
@@ -1947,8 +1983,15 @@
     cfg.interval = Math.max(0.4, parseFloat($('sd-int').value || '2.0') || 2.0);
     cfg.profitGoal = $('sd-goal').value.trim() || '0';
     cfg.stopLoss = $('sd-sl').value.trim() || '0';
+    const prevStrat = cfg.strategy;
+    const prevGame = cfg.gameMode;
     cfg.strategy = $('sd-strat').value;
     if ($('sd-game')) cfg.gameMode = normalizeGameMode($('sd-game').value);
+    if (!running && (prevStrat !== cfg.strategy || prevGame !== cfg.gameMode)) {
+      const minStep = initialStepForStrategy(cfg.strategy, cfg.gameMode);
+      if (sess.rounds === 0 && !sess.waitingForB) sess.currentStep = minStep;
+      else if ((sess.currentStep | 0) < minStep) sess.currentStep = minStep;
+    }
     applyGameModeVisibility();
     cfg.precision = cfg.precision || 'auto';
     cfg.syncUrl = cleanSyncBase(cfg.syncUrl);
@@ -2168,8 +2211,10 @@
       $('sd-stats').innerHTML = nextStatsHtml;
     }
 
+    const startStep = initialStepForStrategy(cfg.strategy, cfg.gameMode);
+    if ($('sd-step1')) $('sd-step1').textContent = startStep === 0 ? 'Step→0' : 'Step→1';
     const lines = [isRouletteActive() ? 'Step  Bet/Doz     Hit%' : 'Step  Bet         Hit%'];
-    for (let i = 1; i <= cfg.maxSteps; i++) {
+    for (let i = startStep; i <= cfg.maxSteps; i++) {
       const amt = computeStepStr(cfg, i, effTier);
       const cnt = sess.stepHits[i] || 0;
       const pct = sess.rounds > 0 ? ((cnt / sess.rounds) * 100).toFixed(1) : '0.0';
@@ -2189,7 +2234,8 @@
 
   $('sd-step1').onclick = () => {
     if (running) return;
-    sess.currentStep = 1;
+    const minStep = initialStepForStrategy(cfg.strategy, cfg.gameMode);
+    sess.currentStep = minStep;
     sess.tier = 1;
     armScout(0);
     sess.aaLossStreak = 0;
@@ -2202,17 +2248,18 @@
     sess.rScoutActive = false;
     saveState();
     render();
-    $('sd-status').textContent = 'Step reset to 1 (Stats kept)';
+    $('sd-status').textContent = `Step reset to ${minStep} (Stats kept)`;
   };
 
   $('sd-reset').onclick = () => {
     if (running || starting) return;
     reloadTimerToken += 1;
     syncInputs();
+    const minStep = initialStepForStrategy(cfg.strategy, cfg.gameMode);
 
     const resetBal = findLiveBalanceStr() || '';
     Object.assign(sess, {
-      currentStep: 1, tier: 1, waitingForB: false, scoutWinsRemaining: 0, scoutWinsTarget: 0, aaLossStreak: 0,
+      currentStep: minStep, tier: 1, waitingForB: false, scoutWinsRemaining: 0, scoutWinsTarget: 0, aaLossStreak: 0,
       rollingOutcomes: [], winBrakeActive: false, rollSide: 'over', sideRoundCount: 0, sideLastFlipActiveSec: 0, peakGoalProfit: 0, patTag: '',
       tierLossAccum: 0, recoveryDeficit: 0,
       rounds: 0, wins: 0, losses: 0, resets: 0, curLossStreak: 0, longestLossStreak: 0,
@@ -2757,7 +2804,8 @@
       }
 
       noRollCount = 0;
-      const played = sess.currentStep;
+      const minStep = initialStepForStrategy(cfg.strategy, cfg.gameMode);
+      const played = isScoutRound ? minStep : Math.max(minStep, sess.currentStep | 0);
       const stake = parseFloat(betStr) || 0;
       const isScoutRound = Boolean(sess.waitingForB);
       const payoutStr = effectivePayoutStr(cfg, played, isScoutRound);
@@ -2804,7 +2852,7 @@
             if (sess.tier >= 2) {
               sess.recoveryDeficit = cleanFloat(Math.max(0, sess.recoveryDeficit - winProfit));
               deficitDelta = cleanFloat(-winProfit);
-              sess.currentStep = 1;
+              sess.currentStep = minStep;
               armScout(0);
               if (sess.recoveryDeficit <= 0) { sess.tier = 1; sess.recoveryDeficit = 0; sess.tierLossAccum = 0; }
             } else {
@@ -2812,7 +2860,7 @@
               deficitDelta = cleanFloat(-netGain);
               sess.tier = 1;
               sess.tierLossAccum = 0;
-              sess.currentStep = 1;
+              sess.currentStep = minStep;
               armScout(0);
             }
           } else if (cfg.strategy === 'fibonacci') sess.currentStep = Math.max(1, played - 2);
@@ -2841,7 +2889,7 @@
                 deficitDelta = sess.tierLossAccum;
                 sess.recoveryDeficit = cleanFloat(sess.recoveryDeficit + sess.tierLossAccum);
                 sess.tierLossAccum = 0;
-                sess.currentStep = 1;
+                sess.currentStep = minStep;
                 if (sess.tier >= maxTiers) hitMaxTierStop = true;
                 else sess.tier += 1;
               } else sess.currentStep = played + 1;
@@ -2849,7 +2897,7 @@
               sess.recoveryDeficit = cleanFloat(sess.recoveryDeficit + stake);
               deficitDelta = cleanFloat(stake);
               if (played >= cfg.maxSteps) {
-                sess.currentStep = 1;
+                sess.currentStep = minStep;
                 if (sess.tier >= maxTiers) hitMaxTierStop = true;
                 else sess.tier += 1;
               } else sess.currentStep = played + 1;
@@ -2987,7 +3035,7 @@
       render();
       if (!running) break;
 
-      if (!after.isWin && !isScoutRound && cfg.reloadAtStep > 0 && played === cfg.reloadAtStep) {
+      if (!after.isWin && !isScoutRound && played > 0 && cfg.reloadAtStep > 0 && played === cfg.reloadAtStep) {
         if (runStartedAt) {
           sess.activeSeconds += (Date.now() - runStartedAt) / 1000;
           runStartedAt = null;

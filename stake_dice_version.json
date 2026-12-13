@@ -1,8 +1,8 @@
 {
-  "version": "4.1.0",
-  "script_version": "4.1.0",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.1.0/StakeDiceOverlay.exe",
+  "version": "4.2.0",
+  "script_version": "4.2.0",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.2.0/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "78a480f184d8ea1aa7d7dad0ca20baa9ecbf02de44eb6fad97d560040c603a26",
-  "notes": "v4.1.0: Universal Roll Over/Under Rotation (Off / N Rounds / N Mins + Low 0.1 Toggle), Wait-B Dynamic Method, and Solo Tier-2 Speedup Fix."
+  "sha256": "01313ef8009979b39b0248c94e944f64ff82ef4f4db1fcf91b8a97a0b3e82685",
+  "notes": "v4.2.0: Fix Roll Over/Under pill-click bug (exact input[data-testid='reverse-roll'] & past-bets exclusion) + Wait-B Trigger/Dynamic Base Step 0->1 repeat."
 }
