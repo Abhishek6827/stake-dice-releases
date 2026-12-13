@@ -1,8 +1,8 @@
 {
-  "version": "4.2.0",
-  "script_version": "4.2.0",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.2.0/StakeDiceOverlay.exe",
+  "version": "4.2.1",
+  "script_version": "4.2.1",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.2.1/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "01313ef8009979b39b0248c94e944f64ff82ef4f4db1fcf91b8a97a0b3e82685",
-  "notes": "v4.2.0: Fix Roll Over/Under pill-click bug (exact input[data-testid='reverse-roll'] & past-bets exclusion) + Wait-B Trigger/Dynamic Base Step 0->1 repeat."
+  "sha256": "d4ad10b72456128e6921ba80cccb4a4440ce70d498d1ac06f500f38976bb3804",
+  "notes": "v4.2.1: Hotfix isScoutRound TDZ ReferenceError stalling Dice loop after 1st bet + loop().catch() safety handler."
 }

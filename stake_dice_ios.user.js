@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      4.2.0
-// @description  Wait-B Base Step 0->1 Repeat (Trigger & Dynamic), Exact reverse-roll Over/Under Selector Fix, Solo Tier-2 Speed, Deep Payout Shift & LAN Sync.
+// @version      4.2.1
+// @description  Fix v4.2.0 Dice loop TDZ crash after 1st bet + catch guard, Wait-B Base Step 0->1 Repeat, & exact reverse-roll O/U selector.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
 // @run-at       document-idle
@@ -22,7 +22,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '4.2.0';
+  const APP_VERSION = '4.2.1';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -2804,10 +2804,10 @@
       }
 
       noRollCount = 0;
+      const isScoutRound = Boolean(sess.waitingForB);
       const minStep = initialStepForStrategy(cfg.strategy, cfg.gameMode);
       const played = isScoutRound ? minStep : Math.max(minStep, sess.currentStep | 0);
       const stake = parseFloat(betStr) || 0;
-      const isScoutRound = Boolean(sess.waitingForB);
       const payoutStr = effectivePayoutStr(cfg, played, isScoutRound);
       const payout = parseFloat(payoutStr) || 1.3944;
       const dec = resolveDecimals(cfg.basePrice, cfg.precision);
@@ -3108,7 +3108,19 @@
           }
         });
       }
-      loop();
+      loop().catch((err) => {
+        running = false;
+        roundInFlight = false;
+        if (runStartedAt) {
+          sess.activeSeconds += (Date.now() - runStartedAt) / 1000;
+          runStartedAt = null;
+        }
+        refreshStartBtn();
+        saveState();
+        render();
+        const msg = err && err.message ? String(err.message) : String(err || 'Loop error');
+        $('sd-status').textContent = `Loop error: ${msg.slice(0, 60)}`;
+      });
     } finally {
       starting = false;
     }
