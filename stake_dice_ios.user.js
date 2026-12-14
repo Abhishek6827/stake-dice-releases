@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      4.2.1
-// @description  Fix v4.2.0 Dice loop TDZ crash after 1st bet + catch guard, Wait-B Base Step 0->1 Repeat, & exact reverse-roll O/U selector.
+// @version      4.3.0
+// @description  Wait-B Dynamic Step>=3 & Tier>=2 Wait-BB (Removed 50-round Brake%), Step 0->1 Base Repeat, Exact reverse-roll O/U & LAN Sync.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
 // @run-at       document-idle
@@ -22,7 +22,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '4.2.1';
+  const APP_VERSION = '4.3.0';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -241,9 +241,7 @@
     return normalizeGameMode(c.gameMode) === 'roulette' || isTieredStrat(c.strategy);
   }
   function isEffectiveScout(c = cfg) {
-    return normalizeGameMode(c.gameMode) !== 'roulette' && (
-      isScoutStrat(c.strategy) || (parseInt(c.winBrakePct || '0', 10) || 0) > 0
-    );
+    return normalizeGameMode(c.gameMode) !== 'roulette' && isScoutStrat(c.strategy);
   }
 
   function effectivePayoutStr(c = cfg, stepIndex = 1, isScout = false) {
@@ -492,6 +490,8 @@
     sess.scoutWinsRemaining = 1;
     sess.scoutWinsTarget = 1;
   }
+  sess.rollingOutcomes = [];
+  sess.winBrakeActive = false;
   (() => {
     const minS = initialStepForStrategy(cfg.strategy, cfg.gameMode);
     if ((sess.currentStep | 0) < minS) sess.currentStep = minS;
@@ -1018,8 +1018,7 @@
           <label title="Deep Step Loss Multiplier (e.g. 2.2)">DMult <input id="sd-dmult" value="${cfg.deepLossMult ?? '2.2'}" style="width:100%;background:#1e293b;color:#a7f3d0;border:0;padding:3px;border-radius:4px;"></label>
           <label title="Flip Roll Over/Under every N losses (0 = Off)">Flip@ <input id="sd-flip" value="${cfg.flipOnLosses ?? '0'}" style="width:100%;background:#1e293b;color:#c084fc;border:0;padding:3px;border-radius:4px;"></label>
         </div>
-        <div id="sd-dyn-guards-wrap" style="display:${(!isRouletteActive() && isCustomDynamicStrat(cfg.strategy)) ? 'grid' : 'none'};grid-template-columns:1fr 1fr 1fr;gap:4px;margin-top:4px;">
-          <label title="Rolling 50-roll Win-Rate Brake drop % (0 = Off, e.g. 10)">Brake% <input id="sd-brake" value="${cfg.winBrakePct ?? '0'}" style="width:100%;background:#1e293b;color:#fb923c;border:0;padding:3px;border-radius:4px;"></label>
+        <div id="sd-dyn-guards-wrap" style="display:${(!isRouletteActive() && isCustomDynamicStrat(cfg.strategy)) ? 'grid' : 'none'};grid-template-columns:1fr 1fr;gap:4px;margin-top:4px;">
           <label title="Interval Jitter +/- % (0 = Off, e.g. 25)">Jit% <input id="sd-jit" value="${cfg.jitterPct ?? '0'}" style="width:100%;background:#1e293b;color:#93c5fd;border:0;padding:3px;border-radius:4px;"></label>
           <label title="Trailing Profit Lock % of peak profit (0 = Off, e.g. 75)">Trail% <input id="sd-trail" value="${cfg.trailLockPct ?? '0'}" style="width:100%;background:#1e293b;color:#fbbf24;border:0;padding:3px;border-radius:4px;"></label>
         </div>
@@ -1514,37 +1513,24 @@
     }
   }
 
-  function updateRollingBrake(won) {
-    if (!Array.isArray(sess.rollingOutcomes)) sess.rollingOutcomes = [];
-    sess.rollingOutcomes.push(won ? 1 : 0);
-    if (sess.rollingOutcomes.length > 50) {
-      sess.rollingOutcomes = sess.rollingOutcomes.slice(-50);
-    }
-    const dropPct = Math.max(0, parseInt(cfg.winBrakePct || '0', 10) || 0);
-    if (dropPct <= 0 || sess.rollingOutcomes.length < 20) {
-      sess.winBrakeActive = false;
-      return false;
-    }
-    const expected = isRouletteActive()
-      ? (24.0 / 37.0)
-      : Math.min(0.99, 0.99 / Math.max(1.01, parseFloat(cfg.gameMult) || 1.3944));
-    const winsSum = sess.rollingOutcomes.reduce((a, b) => a + b, 0);
-    const actual = winsSum / sess.rollingOutcomes.length;
-    const dropFrac = dropPct / 100.0;
-    if (actual <= (expected - dropFrac)) sess.winBrakeActive = true;
-    else if (actual >= (expected - (dropFrac * 0.5))) sess.winBrakeActive = false;
-    return Boolean(sess.winBrakeActive);
+  function updateRollingBrake(_won) {
+    // 50-round rolling brake removed; fixed Wait-BB step/tier thresholds control double-B gating directly
+    sess.rollingOutcomes = [];
+    sess.winBrakeActive = false;
+    return false;
   }
 
   function requiredScoutAfterLoss() {
     if (isRouletteActive()) return 0;
-    if (sess.winBrakeActive) return 2;
     if (cfg.strategy === 'dynamic_adaptive') {
       if (sess.tier >= 2 || sess.currentStep >= 5) return 2;
       if (sess.currentStep >= 3) return 1;
       return 0;
     }
-    if (cfg.strategy === 'wait_b_trigger' || cfg.strategy === 'wait_b_dynamic') return 1;
+    if (cfg.strategy === 'wait_b_dynamic') {
+      return (sess.tier >= 2 || sess.currentStep >= 3) ? 2 : 1;
+    }
+    if (cfg.strategy === 'wait_b_trigger') return 1;
     if (cfg.strategy === 'wait_b_aa') {
       sess.aaLossStreak = (Number(sess.aaLossStreak) || 0) + 1;
       if (sess.aaLossStreak >= 2) {
@@ -2177,7 +2163,8 @@
       deficitLine = `<br><span style="color:${txtCol};font-weight:700;">${sess.tier >= 2 ? `TIER ${sess.tier}/${maxT}${syncOnline ? ` [UNIV ${syncDevs}d]` : ''} Deficit: ${formatNum(sess.recoveryDeficit, dec)}${wbTag}${brkTag}` : `Tier 1/${maxT}${syncOnline ? ` [UNIV ${syncDevs}d]` : ''} Loss: ${formatNum(sess.tierLossAccum, dec)} (Univ: ${formatNum(sess.recoveryDeficit, dec)})${wbTag}${brkTag}`}</span>`;
     }
     const pLabel = syncOnline ? `Univ(${syncDevs}d)` : 'Profit';
-    const tag = isTiered ? ` (T${sess.tier}/${maxT}${sess.waitingForB ? ' WAIT-B' : ''})` : '';
+    const bTop = (Number(sess.scoutWinsTarget) || 1) > 1 ? 'WAIT-BB' : 'WAIT-B';
+    const tag = isTiered ? ` (T${sess.tier}/${maxT}${sess.waitingForB ? ` ${bTop}` : ''})` : '';
     const actPayout = effectivePayoutStr(cfg, sess.currentStep, Boolean(sess.waitingForB));
     const payTag = (!isRouletteActive() && actPayout !== String(cfg.gameMult || '1.3944')) ? ` @${actPayout}x` : '';
     const sModeNow = normalizeSideMode(cfg.sideMode);
