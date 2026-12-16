@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      4.3.0
-// @description  Wait-B Dynamic Step>=3 & Tier>=2 Wait-BB (Removed 50-round Brake%), Step 0->1 Base Repeat, Exact reverse-roll O/U & LAN Sync.
+// @version      4.4.0
+// @description  Wait-B Trigger (>70% Solo Win% Gate after 10 rounds + Low W/L tracking), Wait-B Dynamic Step>=3 & Tier>=2 Wait-BB, Exact reverse-roll O/U & LAN Sync.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
 // @run-at       document-idle
@@ -22,7 +22,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '4.3.0';
+  const APP_VERSION = '4.4.0';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -1500,6 +1500,32 @@
     return true;
   }
 
+  const WAIT_B_TRIGGER_WIN_GATE_PCT = 70;
+  const WAIT_B_TRIGGER_WARMUP_ROUNDS = 10;
+
+  function soloWinStatsForGate() {
+    const r = Math.max(0, Number(sess.rounds) || 0);
+    const w = Math.max(0, Number(sess.wins) || 0);
+    const pct = r > 0 ? ((w * 100.0) / r).toFixed(1) : '0.0';
+    return { r, w, pct };
+  }
+
+  function isWaitBTriggerWinGateBlocked() {
+    if (isRouletteActive()) return false;
+    if (cfg.strategy !== 'wait_b_trigger') return false;
+    const { r, w } = soloWinStatsForGate();
+    if (r < WAIT_B_TRIGGER_WARMUP_ROUNDS) return false;
+    return (w * 100) <= (WAIT_B_TRIGGER_WIN_GATE_PCT * r);
+  }
+
+  function ensureWaitBTriggerGate() {
+    const blocked = isWaitBTriggerWinGateBlocked();
+    if (blocked && !sess.waitingForB) {
+      armScout(1);
+    }
+    return blocked;
+  }
+
   function armScout(nWins) {
     const n = Math.max(0, parseInt(nWins || 0, 10) || 0);
     if (n > 0) {
@@ -1777,6 +1803,7 @@
     if (waitDefFlag !== null) qs += `&wait_def=${waitDefFlag ? '1' : '0'}`;
     qs += `&is_recovery=${isRec ? '1' : '0'}&rec_wait=${isRWait ? '1' : '0'}`;
     qs += `&balance=${encodeURIComponent(b.live)}&start_bal=${encodeURIComponent(b.start)}`;
+    qs += `&dev_rounds=${Number(sess.localRounds) || 0}&dev_wins=${Number(sess.localWins) || 0}&dev_losses=${Number(sess.localLosses) || 0}`;
     qs += `&step=${m.step}&tier=${m.tier}&step_bet=${encodeURIComponent(m.step_bet)}&wait_b=${m.wait_b ? '1' : '0'}`;
     if (m.pat_tag) qs += `&pat_tag=${encodeURIComponent(m.pat_tag)}`;
     const tLim = timerLimitSec();
@@ -2130,6 +2157,7 @@
   }
 
   function getNextBetStr() {
+    ensureWaitBTriggerGate();
     if (sess.waitingForB) {
       return String(cfg.lowBet || '0.1').trim() || '0.1';
     }
@@ -2155,8 +2183,9 @@
       const remB = Math.max(1, Number(sess.scoutWinsRemaining) || 1);
       const tgtB = Math.max(remB, Number(sess.scoutWinsTarget) || 1);
       const bLbl = tgtB > 1 ? `WAIT-BB(${tgtB - remB}/${tgtB})` : 'WAIT-B';
+      const gateTag = isWaitBTriggerWinGateBlocked() ? '(W%<=70)' : '';
       const wbTag = (isEffectiveScout() || sess.waitingForB)
-        ? (sess.waitingForB ? ` | ${bLbl} ${cfg.lowBet || '0.1'}→S${sess.currentStep}(${qAmt})` : ` | ${actTag}`)
+        ? (sess.waitingForB ? ` | ${bLbl}${gateTag} ${cfg.lowBet || '0.1'}→S${sess.currentStep}(${qAmt})` : ` | ${actTag}`)
         : '';
       const brkTag = sess.winBrakeActive ? ' | BRAKE' : '';
       const txtCol = sess.winBrakeActive ? '#fbbf24' : (sess.waitingForB ? '#34d399' : (sess.tier >= 2 ? '#fb923c' : '#94a3b8'));
@@ -2755,7 +2784,12 @@
       }
 
       roundInFlight = true;
+      const gatedPre = ensureWaitBTriggerGate();
       const betStr = getNextBetStr();
+      if (gatedPre) {
+        const st = soloWinStatsForGate();
+        $('sd-status').textContent = `Win% ${st.pct}% <= 70% (${st.w}/${st.r}) — Low ${betStr} -> S${sess.currentStep}`;
+      }
       setReactInput(input, betStr);
       await bgSleep(70);
       if (!running) { roundInFlight = false; break; }
@@ -2804,19 +2838,41 @@
       let hitMaxTierStop = false;
 
       if (isScoutRound) {
-        // Low Bet (e.g. 0.1): excluded from Win/Loss & Profit ledger; WIN(s) trigger queued Step
+        // Low Bet (e.g. 0.1): excluded from Profit/Deficit ledger; wait_b_trigger counts solo W/L for >70% gate
+        if (cfg.strategy === 'wait_b_trigger' && !isRouletteActive()) {
+          sess.rounds += 1;
+          sess.localRounds = (Number(sess.localRounds) || 0) + 1;
+          if (after.isWin) {
+            sess.wins += 1;
+            sess.localWins = (Number(sess.localWins) || 0) + 1;
+          } else {
+            sess.losses += 1;
+            sess.localLosses = (Number(sess.localLosses) || 0) + 1;
+          }
+        }
         if (after.isWin) {
           sess.scoutWinsRemaining = Math.max(0, (Number(sess.scoutWinsRemaining) || 1) - 1);
           if (sess.scoutWinsRemaining <= 0) {
-            armScout(0);
-            sess.aaLossStreak = 0;
-            $('sd-status').textContent = `B (WIN) on ${betStr}! Firing Step ${sess.currentStep}...`;
+            if (isWaitBTriggerWinGateBlocked()) {
+              armScout(1);
+              const st = soloWinStatsForGate();
+              $('sd-status').textContent = `Win% ${st.pct}% <= 70% (${st.w}/${st.r}) — B on ${betStr}, waiting >70%...`;
+            } else {
+              armScout(0);
+              sess.aaLossStreak = 0;
+              $('sd-status').textContent = `B (WIN) on ${betStr}! Firing Step ${sess.currentStep}...`;
+            }
           } else {
             $('sd-status').textContent = `Scout B 1/${sess.scoutWinsTarget || 2} WIN — waiting next B...`;
           }
         } else {
           sess.scoutWinsRemaining = Math.max(1, Number(sess.scoutWinsTarget) || 1);
-          $('sd-status').textContent = `Scout A on ${betStr} — resetting Wait-${(sess.scoutWinsTarget || 1) > 1 ? 'BB' : 'B'}`;
+          if (isWaitBTriggerWinGateBlocked()) {
+            const st = soloWinStatsForGate();
+            $('sd-status').textContent = `Win% ${st.pct}% <= 70% (${st.w}/${st.r}) — Low A on ${betStr}...`;
+          } else {
+            $('sd-status').textContent = `Scout A on ${betStr} — resetting Wait-${(sess.scoutWinsTarget || 1) > 1 ? 'BB' : 'B'}`;
+          }
         }
         advanceSideOnRound(true);
       } else {
@@ -2855,6 +2911,7 @@
           else if (cfg.strategy === 'paroli') sess.currentStep = played >= cfg.maxSteps ? 1 : played + 1;
           else sess.currentStep = 1;
           if (!isTieredStrat(cfg.strategy) && cfg.isRecovery) deficitDelta = cleanFloat(-winProfit);
+          ensureWaitBTriggerGate();
         } else {
           sess.losses += 1;
           sess.localLosses = (Number(sess.localLosses) || 0) + 1;

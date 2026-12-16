@@ -1,8 +1,8 @@
 {
-  "version": "4.3.0",
-  "script_version": "4.3.0",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.3.0/StakeDiceOverlay.exe",
+  "version": "4.4.0",
+  "script_version": "4.4.0",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.4.0/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "daec523dda029384c0e54435219a6c94d3905a4c802e8bbc99dfef7eb541b7fe",
-  "notes": "v4.3.0: Wait-B Dynamic now requires Wait-BB (2x B) unconditionally on Step 3+ & Tier 2+; removed 50-round Brake%."
+  "sha256": "b602ae33611f82b37150f8a988ef2eef1f455970eeb67561357c7d42ca4d844a",
+  "notes": "v4.4.0: Wait-B Trigger solo >70% Win% gate (after 10 rounds) with Low scout W/L tracking & Hub solo W/L sync."
 }
