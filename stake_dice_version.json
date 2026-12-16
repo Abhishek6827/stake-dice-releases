@@ -1,8 +1,8 @@
 {
-  "version": "4.4.0",
-  "script_version": "4.4.0",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.4.0/StakeDiceOverlay.exe",
+  "version": "4.4.1",
+  "script_version": "4.4.1",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.4.1/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "b602ae33611f82b37150f8a988ef2eef1f455970eeb67561357c7d42ca4d844a",
-  "notes": "v4.4.0: Wait-B Trigger solo >70% Win% gate (after 10 rounds) with Low scout W/L tracking & Hub solo W/L sync."
+  "sha256": "d0709fea84989ff4073cefdc2183a55d664f9aceeca2ab5a386a00017902384b",
+  "notes": "v4.4.1: Wait-B Trigger counts Low W/L ONLY while <=70% gate is active (warmup & >70% Win% use real bets only)."
 }

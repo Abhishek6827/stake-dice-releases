@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      4.4.0
-// @description  Wait-B Trigger (>70% Solo Win% Gate after 10 rounds + Low W/L tracking), Wait-B Dynamic Step>=3 & Tier>=2 Wait-BB, Exact reverse-roll O/U & LAN Sync.
+// @version      4.4.1
+// @description  Wait-B Trigger (>70% Solo Win% Gate after 10 real rounds; Low W/L counted only while gated), Wait-B Dynamic Step>=3 & Tier>=2 Wait-BB, Exact reverse-roll O/U & LAN Sync.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
 // @run-at       document-idle
@@ -22,7 +22,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '4.4.0';
+  const APP_VERSION = '4.4.1';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -2838,8 +2838,9 @@
       let hitMaxTierStop = false;
 
       if (isScoutRound) {
-        // Low Bet (e.g. 0.1): excluded from Profit/Deficit ledger; wait_b_trigger counts solo W/L for >70% gate
-        if (cfg.strategy === 'wait_b_trigger' && !isRouletteActive()) {
+        // Low Bet (e.g. 0.1): excluded from Profit/Deficit; counts solo W/L only while wait_b_trigger <=70% gate is active
+        const gateWasActive = isWaitBTriggerWinGateBlocked();
+        if (gateWasActive) {
           sess.rounds += 1;
           sess.localRounds = (Number(sess.localRounds) || 0) + 1;
           if (after.isWin) {
