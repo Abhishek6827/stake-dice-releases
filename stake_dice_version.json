@@ -1,8 +1,8 @@
 {
-  "version": "4.4.1",
-  "script_version": "4.4.1",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.4.1/StakeDiceOverlay.exe",
+  "version": "4.4.2",
+  "script_version": "4.4.2",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.4.2/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "d0709fea84989ff4073cefdc2183a55d664f9aceeca2ab5a386a00017902384b",
-  "notes": "v4.4.1: Wait-B Trigger counts Low W/L ONLY while <=70% gate is active (warmup & >70% Win% use real bets only)."
+  "sha256": "0aaa5c3aee6d1f4d1680dc8ae786858e867dd20417a08cf10c3143d575af88f8",
+  "notes": "v4.4.2: Wait-B Trigger runs first 50 rounds strictly on Low warmup, unlocking Step 0+ only after 50+ rounds & Win% > 70%."
 }

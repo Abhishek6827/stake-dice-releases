@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      4.4.1
-// @description  Wait-B Trigger (>70% Solo Win% Gate after 10 real rounds; Low W/L counted only while gated), Wait-B Dynamic Step>=3 & Tier>=2 Wait-BB, Exact reverse-roll O/U & LAN Sync.
+// @version      4.4.2
+// @description  Wait-B Trigger (50-round Low warmup + >70% Solo Win% Gate; Low W/L counted only while warmup/gated), Wait-B Dynamic Step>=3 & Tier>=2 Wait-BB, Exact reverse-roll O/U & LAN Sync.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
 // @run-at       document-idle
@@ -22,7 +22,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '4.4.1';
+  const APP_VERSION = '4.4.2';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -1290,6 +1290,7 @@
     applyGameModeVisibility();
     const minStep = initialStepForStrategy(cfg.strategy, cfg.gameMode);
     if (!running) {
+      ensureWaitBTriggerGate();
       if (sess.rounds === 0 && !sess.waitingForB) sess.currentStep = minStep;
       else if ((sess.currentStep | 0) < minStep) sess.currentStep = minStep;
     }
@@ -1501,20 +1502,21 @@
   }
 
   const WAIT_B_TRIGGER_WIN_GATE_PCT = 70;
-  const WAIT_B_TRIGGER_WARMUP_ROUNDS = 10;
+  const WAIT_B_TRIGGER_WARMUP_ROUNDS = 50;
 
   function soloWinStatsForGate() {
     const r = Math.max(0, Number(sess.rounds) || 0);
     const w = Math.max(0, Number(sess.wins) || 0);
+    const l = Math.max(0, Number(sess.losses) || 0);
     const pct = r > 0 ? ((w * 100.0) / r).toFixed(1) : '0.0';
-    return { r, w, pct };
+    return { r, w, l, pct };
   }
 
   function isWaitBTriggerWinGateBlocked() {
     if (isRouletteActive()) return false;
     if (cfg.strategy !== 'wait_b_trigger') return false;
     const { r, w } = soloWinStatsForGate();
-    if (r < WAIT_B_TRIGGER_WARMUP_ROUNDS) return false;
+    if (r < WAIT_B_TRIGGER_WARMUP_ROUNDS) return true;
     return (w * 100) <= (WAIT_B_TRIGGER_WIN_GATE_PCT * r);
   }
 
@@ -1522,6 +1524,8 @@
     const blocked = isWaitBTriggerWinGateBlocked();
     if (blocked && !sess.waitingForB) {
       armScout(1);
+    } else if (!blocked && (Number(sess.rounds) || 0) === 0 && sess.waitingForB) {
+      armScout(0);
     }
     return blocked;
   }
@@ -2002,6 +2006,7 @@
     if ($('sd-game')) cfg.gameMode = normalizeGameMode($('sd-game').value);
     if (!running && (prevStrat !== cfg.strategy || prevGame !== cfg.gameMode)) {
       const minStep = initialStepForStrategy(cfg.strategy, cfg.gameMode);
+      ensureWaitBTriggerGate();
       if (sess.rounds === 0 && !sess.waitingForB) sess.currentStep = minStep;
       else if ((sess.currentStep | 0) < minStep) sess.currentStep = minStep;
     }
@@ -2183,7 +2188,10 @@
       const remB = Math.max(1, Number(sess.scoutWinsRemaining) || 1);
       const tgtB = Math.max(remB, Number(sess.scoutWinsTarget) || 1);
       const bLbl = tgtB > 1 ? `WAIT-BB(${tgtB - remB}/${tgtB})` : 'WAIT-B';
-      const gateTag = isWaitBTriggerWinGateBlocked() ? '(W%<=70)' : '';
+      const { r: gR } = soloWinStatsForGate();
+      const gateTag = isWaitBTriggerWinGateBlocked()
+        ? (gR < WAIT_B_TRIGGER_WARMUP_ROUNDS ? `(Warm ${gR}/${WAIT_B_TRIGGER_WARMUP_ROUNDS})` : '(W%<=70)')
+        : '';
       const wbTag = (isEffectiveScout() || sess.waitingForB)
         ? (sess.waitingForB ? ` | ${bLbl}${gateTag} ${cfg.lowBet || '0.1'}→S${sess.currentStep}(${qAmt})` : ` | ${actTag}`)
         : '';
@@ -2788,7 +2796,9 @@
       const betStr = getNextBetStr();
       if (gatedPre) {
         const st = soloWinStatsForGate();
-        $('sd-status').textContent = `Win% ${st.pct}% <= 70% (${st.w}/${st.r}) — Low ${betStr} -> S${sess.currentStep}`;
+        $('sd-status').textContent = st.r < WAIT_B_TRIGGER_WARMUP_ROUNDS
+          ? `Warmup ${st.r}/${WAIT_B_TRIGGER_WARMUP_ROUNDS} (${st.pct}%) — Low ${betStr}`
+          : `Win% ${st.pct}% <= 70% (${st.w}/${st.r}) — Low ${betStr} -> S${sess.currentStep}`;
       }
       setReactInput(input, betStr);
       await bgSleep(70);
@@ -2857,7 +2867,9 @@
             if (isWaitBTriggerWinGateBlocked()) {
               armScout(1);
               const st = soloWinStatsForGate();
-              $('sd-status').textContent = `Win% ${st.pct}% <= 70% (${st.w}/${st.r}) — B on ${betStr}, waiting >70%...`;
+              $('sd-status').textContent = st.r < WAIT_B_TRIGGER_WARMUP_ROUNDS
+                ? `Warmup ${st.r}/${WAIT_B_TRIGGER_WARMUP_ROUNDS} (${st.pct}%) — Low B on ${betStr}...`
+                : `Win% ${st.pct}% <= 70% (${st.w}/${st.r}) — B on ${betStr}, waiting >70%...`;
             } else {
               armScout(0);
               sess.aaLossStreak = 0;
@@ -2870,7 +2882,9 @@
           sess.scoutWinsRemaining = Math.max(1, Number(sess.scoutWinsTarget) || 1);
           if (isWaitBTriggerWinGateBlocked()) {
             const st = soloWinStatsForGate();
-            $('sd-status').textContent = `Win% ${st.pct}% <= 70% (${st.w}/${st.r}) — Low A on ${betStr}...`;
+            $('sd-status').textContent = st.r < WAIT_B_TRIGGER_WARMUP_ROUNDS
+              ? `Warmup ${st.r}/${WAIT_B_TRIGGER_WARMUP_ROUNDS} (${st.pct}%) — Low A on ${betStr}...`
+              : `Win% ${st.pct}% <= 70% (${st.w}/${st.r}) — Low A on ${betStr}...`;
           } else {
             $('sd-status').textContent = `Scout A on ${betStr} — resetting Wait-${(sess.scoutWinsTarget || 1) > 1 ? 'BB' : 'B'}`;
           }
