@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      4.4.2
-// @description  Wait-B Trigger (50-round Low warmup + >70% Solo Win% Gate; Low W/L counted only while warmup/gated), Wait-B Dynamic Step>=3 & Tier>=2 Wait-BB, Exact reverse-roll O/U & LAN Sync.
+// @version      4.5.0
+// @description  Wait-B Trigger (50-round Low warmup + >70% Win% Gate + Cold Cap & Max Rounds solo-reset reload keeping deficit), Wait-B Dynamic, Exact O/U & LAN Sync.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
 // @run-at       document-idle
@@ -22,7 +22,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '4.4.2';
+  const APP_VERSION = '4.5.0';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -177,6 +177,8 @@
     maxTiers: 2,
     tierMult: '',
     lowBet: '0.1',
+    coldCapRounds: 0,
+    maxSessionRounds: 0,
     switchAfterStep: 0,
     afterMult: '2',
     reloadAtStep: 10,
@@ -352,6 +354,8 @@
       maxTiers: RESET_DEFAULTS.maxTiers,
       tierMult: RESET_DEFAULTS.tierMult,
       lowBet: RESET_DEFAULTS.lowBet,
+      coldCapRounds: RESET_DEFAULTS.coldCapRounds,
+      maxSessionRounds: RESET_DEFAULTS.maxSessionRounds,
       switchAfterStep: RESET_DEFAULTS.switchAfterStep,
       afterMult: RESET_DEFAULTS.afterMult,
       reloadAtStep: RESET_DEFAULTS.reloadAtStep,
@@ -1022,6 +1026,10 @@
           <label title="Interval Jitter +/- % (0 = Off, e.g. 25)">Jit% <input id="sd-jit" value="${cfg.jitterPct ?? '0'}" style="width:100%;background:#1e293b;color:#93c5fd;border:0;padding:3px;border-radius:4px;"></label>
           <label title="Trailing Profit Lock % of peak profit (0 = Off, e.g. 75)">Trail% <input id="sd-trail" value="${cfg.trailLockPct ?? '0'}" style="width:100%;background:#1e293b;color:#fbbf24;border:0;padding:3px;border-radius:4px;"></label>
         </div>
+        <div id="sd-wb-cap-wrap" style="display:${(!isRouletteActive() && cfg.strategy === 'wait_b_trigger') ? 'grid' : 'none'};grid-template-columns:1fr 1fr;gap:4px;margin-top:4px;">
+          <label title="Cold Cap round (0 = Off, e.g. 200): if Win% <= 70% at this round, solo reset (keep deficit) & reload">Cold@ <input id="sd-coldcap" value="${cfg.coldCapRounds ?? 0}" style="width:100%;background:#1e293b;color:#38bdf8;border:0;padding:3px;border-radius:4px;"></label>
+          <label title="Max Rounds cycle (0 = Off, e.g. 2000): at this round, solo reset (keep deficit) & reload">MaxRnd <input id="sd-maxrnd" value="${cfg.maxSessionRounds ?? 0}" style="width:100%;background:#1e293b;color:#f472b6;border:0;padding:3px;border-radius:4px;"></label>
+        </div>
       </div>
       <div style="display:flex;gap:4px;margin-top:4px;">
         <button id="sd-start" style="flex:1;background:#059669;color:#fff;border:0;padding:6px;border-radius:5px;font-weight:700;">▶ START</button>
@@ -1244,6 +1252,7 @@
     updateSideLowBtn();
     if ($('sd-dyn-dice-wrap')) $('sd-dyn-dice-wrap').style.display = isDyn ? 'grid' : 'none';
     if ($('sd-dyn-guards-wrap')) $('sd-dyn-guards-wrap').style.display = isDyn ? 'grid' : 'none';
+    if ($('sd-wb-cap-wrap')) $('sd-wb-cap-wrap').style.display = (!isRlt && cfg.strategy === 'wait_b_trigger') ? 'grid' : 'none';
     if ($('sd-tiers-wrap')) $('sd-tiers-wrap').style.display = isEffectiveTiered() ? 'flex' : 'none';
     if ($('sd-low-wrap')) $('sd-low-wrap').style.display = isEffectiveScout() ? 'flex' : 'none';
   }
@@ -1257,6 +1266,8 @@
     if (hc.max_tiers !== undefined) { cfg.maxTiers = Math.max(1, parseInt(hc.max_tiers, 10) || 2); $('sd-tiers').value = String(cfg.maxTiers); }
     if (hc.tier_multiplier !== undefined) { cfg.tierMult = String(hc.tier_multiplier || '').trim(); $('sd-tmult').value = cfg.tierMult; }
     if (hc.low_bet !== undefined) { cfg.lowBet = String(hc.low_bet); $('sd-low').value = cfg.lowBet; }
+    if (hc.cold_cap_rounds !== undefined) { cfg.coldCapRounds = Math.max(0, parseInt(hc.cold_cap_rounds, 10) || 0); if ($('sd-coldcap')) $('sd-coldcap').value = String(cfg.coldCapRounds); }
+    if (hc.max_session_rounds !== undefined) { cfg.maxSessionRounds = Math.max(0, parseInt(hc.max_session_rounds, 10) || 0); if ($('sd-maxrnd')) $('sd-maxrnd').value = String(cfg.maxSessionRounds); }
     if (hc.switch_after_step !== undefined) { cfg.switchAfterStep = Math.max(0, parseInt(hc.switch_after_step, 10) || 0); $('sd-swstep').value = String(cfg.switchAfterStep); }
     if (hc.after_multiplier !== undefined) { cfg.afterMult = String(hc.after_multiplier); $('sd-amult').value = cfg.afterMult; }
     if (hc.deep_shift_step !== undefined) { cfg.deepShiftStep = Math.max(0, parseInt(hc.deep_shift_step, 10) || 0); if ($('sd-dstep')) $('sd-dstep').value = String(cfg.deepShiftStep); }
@@ -1528,6 +1539,38 @@
       armScout(0);
     }
     return blocked;
+  }
+
+  function checkWaitBCycleReload() {
+    if (isRouletteActive() || cfg.strategy !== 'wait_b_trigger') return '';
+    const { r, w } = soloWinStatsForGate();
+    const cold = Math.max(0, parseInt(cfg.coldCapRounds || '0', 10) || 0);
+    if (cold > 0 && r === cold && (w * 100) <= (WAIT_B_TRIGGER_WIN_GATE_PCT * r)) {
+      return `Cold Cap ${cold} (Win% <= 70%: ${w}/${r}) — solo reset & reloading...`;
+    }
+    const maxR = Math.max(0, parseInt(cfg.maxSessionRounds || '0', 10) || 0);
+    if (maxR > 0 && r >= maxR) {
+      return `Max Rounds ${maxR} reached (${w}/${r}) — solo reset & reloading...`;
+    }
+    return '';
+  }
+
+  function resetSoloKeepDeficit() {
+    const minStep = initialStepForStrategy(cfg.strategy, cfg.gameMode);
+    const resetBal = findLiveBalanceStr() || '';
+    const keptDeficit = cleanFloat(Math.max(0, Number(sess.recoveryDeficit) || 0));
+    Object.assign(sess, {
+      currentStep: minStep, tier: 1, waitingForB: false, scoutWinsRemaining: 0, scoutWinsTarget: 0, aaLossStreak: 0,
+      rollingOutcomes: [], winBrakeActive: false, rollSide: 'over', sideRoundCount: 0, sideLastFlipActiveSec: 0, peakGoalProfit: 0, patTag: '',
+      tierLossAccum: 0, recoveryDeficit: keptDeficit,
+      rounds: 0, wins: 0, losses: 0, resets: 0, curLossStreak: 0, longestLossStreak: 0,
+      sessionProfit: 0, goalBaseline: 0, goalCompleted: false, lastGoalStr: '',
+      startBalance: resetBal, liveBalance: resetBal,
+      localProfit: 0, localGoalProfit: 0, localRounds: 0, localWins: 0, localLosses: 0,
+      stepHits: {}, rDozens: null, rLastDozens: null, rScoutActive: false,
+      waitingDeficitResume: false, recArmed: false, reloadWatchdogActive: false,
+    });
+    ensureWaitBTriggerGate();
   }
 
   function armScout(nWins) {
@@ -1983,6 +2026,8 @@
     cfg.tierMult = String($('sd-tmult').value || '').trim();
     $('sd-tmult').placeholder = cfg.lossMult || RESET_DEFAULTS.lossMult;
     cfg.lowBet = $('sd-low').value.trim() || RESET_DEFAULTS.lowBet;
+    cfg.coldCapRounds = Math.max(0, parseInt(($('sd-coldcap') ? $('sd-coldcap').value : cfg.coldCapRounds) || '0', 10) || 0);
+    cfg.maxSessionRounds = Math.max(0, parseInt(($('sd-maxrnd') ? $('sd-maxrnd').value : cfg.maxSessionRounds) || '0', 10) || 0);
     cfg.switchAfterStep = Math.max(0, parseInt($('sd-swstep').value || '0', 10) || 0);
     cfg.afterMult = $('sd-amult').value.trim() || RESET_DEFAULTS.afterMult;
     cfg.deepShiftStep = Math.max(0, parseInt(($('sd-dstep') ? $('sd-dstep').value : cfg.deepShiftStep) || '0', 10) || 0);
@@ -2025,7 +2070,7 @@
     saveState();
   };
 
-  ['sd-base', 'sd-gmult', 'sd-mult', 'sd-steps', 'sd-tiers', 'sd-tmult', 'sd-low', 'sd-swstep', 'sd-amult', 'sd-sidemode', 'sd-sideval', 'sd-dstep', 'sd-dpayout', 'sd-dmult', 'sd-flip', 'sd-brake', 'sd-jit', 'sd-trail', 'sd-rel', 'sd-rwait', 'sd-time', 'sd-int', 'sd-goal', 'sd-sl', 'sd-strat', 'sd-game', 'sd-room'].forEach((id) => {
+  ['sd-base', 'sd-gmult', 'sd-mult', 'sd-steps', 'sd-tiers', 'sd-tmult', 'sd-low', 'sd-coldcap', 'sd-maxrnd', 'sd-swstep', 'sd-amult', 'sd-sidemode', 'sd-sideval', 'sd-dstep', 'sd-dpayout', 'sd-dmult', 'sd-flip', 'sd-brake', 'sd-jit', 'sd-trail', 'sd-rel', 'sd-rwait', 'sd-time', 'sd-int', 'sd-goal', 'sd-sl', 'sd-strat', 'sd-game', 'sd-room'].forEach((id) => {
     const el = $(id);
     if (!el) return;
     el.addEventListener('change', syncInputs);
@@ -3093,6 +3138,20 @@
       saveState();
       render();
       if (!running) break;
+
+      const cycReason = checkWaitBCycleReload();
+      if (cycReason) {
+        if (runStartedAt) {
+          sess.activeSeconds += (Date.now() - runStartedAt) / 1000;
+          runStartedAt = null;
+        }
+        resetSoloKeepDeficit();
+        sess.autoResumeAfterReload = true;
+        saveState();
+        $('sd-status').textContent = cycReason;
+        location.reload();
+        return;
+      }
 
       if (!after.isWin && !isScoutRound && played > 0 && cfg.reloadAtStep > 0 && played === cfg.reloadAtStep) {
         if (runStartedAt) {
