@@ -1,8 +1,8 @@
 {
-  "version": "4.5.0",
-  "script_version": "4.5.0",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.5.0/StakeDiceOverlay.exe",
+  "version": "4.6.0",
+  "script_version": "4.6.0",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.6.0/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "9925e3d1fd0be5cfae2dff9345d8d6c080eea73f8a1475a340bad54165151766",
-  "notes": "v4.5.0: Wait-B Trigger configurable Cold Cap (Cold@, e.g. 200) and Max Rounds (MaxRnd, e.g. 2000) solo-reset + reload preserving recovery deficit."
+  "sha256": "9e43137e76315c56f728d26b9de21a31223a337af0ccf3cec9858a8bc1708c6a",
+  "notes": "v4.6.0: Step 0 toggle, separate T2+ Steps, warmup-paused timer, Tier-1 deficit +/- fix, Tracker WARM/GATE colors & MaxLoss preservation."
 }
