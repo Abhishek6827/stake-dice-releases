@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      4.6.2
-// @description  Fix stale WARM/GATE<=70 Tracker status after warmup exits (send gate_state=run + Hub keep_blank_values fix).
+// @version      4.7.0
+// @description  Independent T2+ Step 0 toggle (T2S0: ON/OFF) + fix stale WARM/GATE<=70 Tracker status after warmup exits.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
 // @run-at       document-idle
@@ -22,7 +22,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '4.6.2';
+  const APP_VERSION = '4.7.0';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -179,6 +179,7 @@
     tierMult: '',
     lowBet: '0.1',
     enableStepZero: true,
+    enableTier2StepZero: true,
     coldCapRounds: 0,
     maxSessionRounds: 0,
     switchAfterStep: 0,
@@ -234,8 +235,10 @@
   function hasStepZeroRepeat(s) {
     return s === 'wait_b_trigger' || s === 'wait_b_dynamic';
   }
-  function initialStepForStrategy(s, gm = cfg.gameMode, step0On = cfg.enableStepZero) {
-    return step0On !== false && normalizeGameMode(gm) !== 'roulette' && hasStepZeroRepeat(s) ? 0 : 1;
+  function initialStepForStrategy(s, gm = cfg.gameMode, step0On = cfg.enableStepZero, tier = 1, t2Step0On = cfg.enableTier2StepZero) {
+    if (normalizeGameMode(gm) === 'roulette' || !hasStepZeroRepeat(s)) return 1;
+    if ((Number(tier) || 1) >= 2) return t2Step0On !== false ? 0 : 1;
+    return step0On !== false ? 0 : 1;
   }
   function effectiveMaxSteps(c = cfg, tier = 1) {
     const baseS = Math.max(1, parseInt(c.maxSteps || '1', 10) || 1);
@@ -366,6 +369,7 @@
       tierMult: RESET_DEFAULTS.tierMult,
       lowBet: RESET_DEFAULTS.lowBet,
       enableStepZero: RESET_DEFAULTS.enableStepZero,
+      enableTier2StepZero: RESET_DEFAULTS.enableTier2StepZero,
       coldCapRounds: RESET_DEFAULTS.coldCapRounds,
       maxSessionRounds: RESET_DEFAULTS.maxSessionRounds,
       switchAfterStep: RESET_DEFAULTS.switchAfterStep,
@@ -1022,7 +1026,8 @@
           <label id="sd-low-wrap" style="display:${isEffectiveScout() ? 'flex' : 'none'};align-items:center;gap:2px;color:#34d399;font-weight:700;">
             Low <input id="sd-low" value="${cfg.lowBet || '0.1'}" style="width:46px;background:#1e293b;color:#34d399;border:0;padding:3px;border-radius:4px;text-align:center;">
           </label>
-          <button id="sd-step0-btn" type="button" title="Toggle Step 0 base repeat (ON: 0->1->2, OFF: 1->2->3)" style="display:${(!isRouletteActive() && hasStepZeroRepeat(cfg.strategy)) ? 'inline-block' : 'none'};background:${cfg.enableStepZero !== false ? '#0f766e' : '#1e293b'};color:${cfg.enableStepZero !== false ? '#ccfbf1' : '#94a3b8'};border:1px solid #475569;padding:3px 6px;border-radius:4px;font-weight:700;cursor:pointer;">S0: ${cfg.enableStepZero !== false ? 'ON' : 'OFF'}</button>
+          <button id="sd-step0-btn" type="button" title="Toggle Tier 1 Step 0 base repeat (ON: 0->1->2, OFF: 1->2->3)" style="display:${(!isRouletteActive() && hasStepZeroRepeat(cfg.strategy)) ? 'inline-block' : 'none'};background:${cfg.enableStepZero !== false ? '#0f766e' : '#1e293b'};color:${cfg.enableStepZero !== false ? '#ccfbf1' : '#94a3b8'};border:1px solid #475569;padding:3px 6px;border-radius:4px;font-weight:700;cursor:pointer;">S0: ${cfg.enableStepZero !== false ? 'ON' : 'OFF'}</button>
+          <button id="sd-t2step0-btn" type="button" title="Toggle Tier 2+ Step 0 base repeat (ON: 0->1->2, OFF: 1->2->3)" style="display:${(!isRouletteActive() && hasStepZeroRepeat(cfg.strategy)) ? 'inline-block' : 'none'};background:${cfg.enableTier2StepZero !== false ? '#0f766e' : '#1e293b'};color:${cfg.enableTier2StepZero !== false ? '#ccfbf1' : '#94a3b8'};border:1px solid #475569;padding:3px 6px;border-radius:4px;font-weight:700;cursor:pointer;">T2S0: ${cfg.enableTier2StepZero !== false ? 'ON' : 'OFF'}</button>
         </div>
         <div id="sd-side-wrap" style="display:${isRouletteActive() ? 'none' : 'flex'};gap:4px;margin-top:4px;align-items:center;">
           <select id="sd-sidemode" title="Mutual Exclusive Over/Under Mode (Off / Rounds / Mins)" style="flex:1;background:#1e293b;color:#c084fc;border:1px solid #334155;border-radius:4px;padding:3px;font-weight:700;">
@@ -1278,6 +1283,14 @@
       $('sd-step0-btn').style.background = s0On ? '#0f766e' : '#1e293b';
       $('sd-step0-btn').style.color = s0On ? '#ccfbf1' : '#94a3b8';
     }
+    if ($('sd-t2step0-btn')) {
+      const showS0 = !isRlt && hasStepZeroRepeat(cfg.strategy);
+      $('sd-t2step0-btn').style.display = showS0 ? 'inline-block' : 'none';
+      const t2On = cfg.enableTier2StepZero !== false;
+      $('sd-t2step0-btn').textContent = `T2S0: ${t2On ? 'ON' : 'OFF'}`;
+      $('sd-t2step0-btn').style.background = t2On ? '#0f766e' : '#1e293b';
+      $('sd-t2step0-btn').style.color = t2On ? '#ccfbf1' : '#94a3b8';
+    }
   }
 
   function applyHostConfig(hc) {
@@ -1288,6 +1301,7 @@
     if (hc.max_steps !== undefined) { cfg.maxSteps = Math.max(1, parseInt(hc.max_steps, 10) || 10); $('sd-steps').value = String(cfg.maxSteps); }
     if (hc.tier2_max_steps !== undefined) { cfg.tier2MaxSteps = Math.max(0, parseInt(hc.tier2_max_steps, 10) || 0); if ($('sd-t2steps')) $('sd-t2steps').value = cfg.tier2MaxSteps > 0 ? String(cfg.tier2MaxSteps) : ''; }
     if (hc.enable_step_zero !== undefined) { cfg.enableStepZero = Boolean(hc.enable_step_zero); }
+    if (hc.enable_tier2_step_zero !== undefined) { cfg.enableTier2StepZero = Boolean(hc.enable_tier2_step_zero); }
     if (hc.max_tiers !== undefined) { cfg.maxTiers = Math.max(1, parseInt(hc.max_tiers, 10) || 2); $('sd-tiers').value = String(cfg.maxTiers); }
     if (hc.tier_multiplier !== undefined) { cfg.tierMult = String(hc.tier_multiplier || '').trim(); $('sd-tmult').value = cfg.tierMult; }
     if (hc.low_bet !== undefined) { cfg.lowBet = String(hc.low_bet); $('sd-low').value = cfg.lowBet; }
@@ -1863,7 +1877,7 @@
   function getLocalStepMeta() {
     const isTiered = isEffectiveTiered();
     const effTier = isTiered ? (Number(sess.tier) || 1) : 1;
-    const minStep = initialStepForStrategy(cfg.strategy, cfg.gameMode);
+    const minStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, effTier, cfg.enableTier2StepZero);
     const step = Math.max(minStep, Number(sess.currentStep ?? minStep));
     return {
       step,
@@ -2129,9 +2143,19 @@
   if ($('sd-step0-btn')) {
     $('sd-step0-btn').onclick = () => {
       cfg.enableStepZero = !(cfg.enableStepZero !== false);
-      const minStep = initialStepForStrategy(cfg.strategy, cfg.gameMode);
+      const minStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, sess.tier, cfg.enableTier2StepZero);
       if (!running && (sess.currentStep | 0) < minStep) sess.currentStep = minStep;
       else if (!running && sess.rounds === 0 && !sess.waitingForB) sess.currentStep = minStep;
+      applyGameModeVisibility();
+      saveState();
+      render();
+    };
+  }
+  if ($('sd-t2step0-btn')) {
+    $('sd-t2step0-btn').onclick = () => {
+      cfg.enableTier2StepZero = !(cfg.enableTier2StepZero !== false);
+      const minStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, sess.tier, cfg.enableTier2StepZero);
+      if (!running && (sess.currentStep | 0) < minStep) sess.currentStep = minStep;
       applyGameModeVisibility();
       saveState();
       render();
@@ -2345,7 +2369,7 @@
       $('sd-stats').innerHTML = nextStatsHtml;
     }
 
-    const startStep = initialStepForStrategy(cfg.strategy, cfg.gameMode);
+    const startStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, effTier, cfg.enableTier2StepZero);
     if ($('sd-step1')) $('sd-step1').textContent = startStep === 0 ? 'Step→0' : 'Step→1';
     const lines = [isRouletteActive() ? 'Step  Bet/Doz     Hit%' : 'Step  Bet         Hit%'];
     for (let i = startStep; i <= effMaxSteps; i++) {
@@ -2937,7 +2961,7 @@
 
       noRollCount = 0;
       const isScoutRound = Boolean(sess.waitingForB);
-      const minStep = initialStepForStrategy(cfg.strategy, cfg.gameMode);
+      const minStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, sess.tier, cfg.enableTier2StepZero);
       const played = isScoutRound ? minStep : Math.max(minStep, sess.currentStep | 0);
       const stake = parseFloat(betStr) || 0;
       const payoutStr = effectivePayoutStr(cfg, played, isScoutRound);
@@ -3012,16 +3036,16 @@
             if (sess.tier >= 2 || sess.recoveryDeficit > 0) {
               sess.recoveryDeficit = cleanFloat(Math.max(0, sess.recoveryDeficit - winProfit));
               deficitDelta = cleanFloat(-winProfit);
-              sess.currentStep = minStep;
               armScout(0);
               if (sess.recoveryDeficit <= 0) { sess.tier = 1; sess.recoveryDeficit = 0; sess.tierLossAccum = 0; }
               else if (sess.tier <= 1) { sess.tierLossAccum = 0; }
+              sess.currentStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, sess.tier, cfg.enableTier2StepZero);
             } else {
               const netGain = Math.max(0, winProfit - sess.tierLossAccum);
               deficitDelta = cleanFloat(-netGain);
               sess.tier = 1;
               sess.tierLossAccum = 0;
-              sess.currentStep = minStep;
+              sess.currentStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, 1, cfg.enableTier2StepZero);
               armScout(0);
             }
           } else if (cfg.strategy === 'fibonacci') sess.currentStep = Math.max(1, played - 2);
@@ -3053,26 +3077,26 @@
                 if (played >= effMax) {
                   tier1FailLoss = sess.tierLossAccum;
                   sess.tierLossAccum = 0;
-                  sess.currentStep = minStep;
                   if (sess.tier >= maxTiers) hitMaxTierStop = true;
                   else sess.tier += 1;
+                  sess.currentStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, sess.tier, cfg.enableTier2StepZero);
                 } else sess.currentStep = played + 1;
               } else if (played >= effMax) {
                 tier1FailLoss = sess.tierLossAccum;
                 deficitDelta = sess.tierLossAccum;
                 sess.recoveryDeficit = cleanFloat(sess.recoveryDeficit + sess.tierLossAccum);
                 sess.tierLossAccum = 0;
-                sess.currentStep = minStep;
                 if (sess.tier >= maxTiers) hitMaxTierStop = true;
                 else sess.tier += 1;
+                sess.currentStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, sess.tier, cfg.enableTier2StepZero);
               } else sess.currentStep = played + 1;
             } else {
               sess.recoveryDeficit = cleanFloat(sess.recoveryDeficit + stake);
               deficitDelta = cleanFloat(stake);
               if (played >= effMax) {
-                sess.currentStep = minStep;
                 if (sess.tier >= maxTiers) hitMaxTierStop = true;
                 else sess.tier += 1;
+                sess.currentStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, sess.tier, cfg.enableTier2StepZero);
               } else sess.currentStep = played + 1;
             }
             if (!hitMaxTierStop) {

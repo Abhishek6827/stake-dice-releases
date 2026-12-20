@@ -1,8 +1,8 @@
 {
-  "version": "4.6.2",
-  "script_version": "4.6.2",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.6.2/StakeDiceOverlay.exe",
+  "version": "4.7.0",
+  "script_version": "4.7.0",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.7.0/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "cc4ac002c7d0dd91d7c841b66163f7960751151d15fae48c11a4dcc804955496",
-  "notes": "v4.6.2: Fix stale WARM/GATE<=70 Tracker status after warmup finishes (keep_blank_values + explicit gate_state=run)."
+  "sha256": "471375a8febf56658248a60aae36109131d3730c4cb1a2fee7e1f63896e221b6",
+  "notes": "v4.7.0: Independent T2+ Step 0 toggle (T2S0: ON/OFF) + includes v4.6.2 stale WARM/GATE<=70 Tracker status fix."
 }
