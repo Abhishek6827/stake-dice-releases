@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      4.6.0
-// @description  Step 0 toggle, T2+ Steps, warmup-paused Timer, Tier 1 deficit +/- sync, Tracker WARM/GATE colors & MaxLoss preservation across Cold@/MaxRnd reloads.
+// @version      4.6.1
+// @description  Cold@/MaxRnd reload preserves Goal, Profit, Device Earned, Start Balance, Deficit, MaxLoss & warmup-paused Timer (resets only R/W/L, Step & Tier).
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
 // @run-at       document-idle
@@ -22,7 +22,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '4.6.0';
+  const APP_VERSION = '4.6.1';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -1592,16 +1592,15 @@
 
   function resetSoloKeepDeficit() {
     const minStep = initialStepForStrategy(cfg.strategy, cfg.gameMode);
-    const resetBal = findLiveBalanceStr() || '';
+    const liveBal = findLiveBalanceStr() || sess.liveBalance || '';
     const keptDeficit = cleanFloat(Math.max(0, Number(sess.recoveryDeficit) || 0));
     Object.assign(sess, {
       currentStep: minStep, tier: 1, waitingForB: false, scoutWinsRemaining: 0, scoutWinsTarget: 0, aaLossStreak: 0,
-      rollingOutcomes: [], winBrakeActive: false, rollSide: 'over', sideRoundCount: 0, sideLastFlipActiveSec: 0, peakGoalProfit: 0, patTag: '',
+      rollingOutcomes: [], winBrakeActive: false, rollSide: 'over', sideRoundCount: 0, sideLastFlipActiveSec: 0, patTag: '',
       tierLossAccum: 0, recoveryDeficit: keptDeficit,
       rounds: 0, wins: 0, losses: 0, resets: 0, curLossStreak: 0,
-      sessionProfit: 0, goalBaseline: 0, goalCompleted: false, lastGoalStr: '',
-      startBalance: resetBal, liveBalance: resetBal,
-      localProfit: 0, localGoalProfit: 0, localRounds: 0, localWins: 0, localLosses: 0,
+      startBalance: sess.startBalance || liveBal, liveBalance: liveBal,
+      localRounds: 0, localWins: 0, localLosses: 0,
       stepHits: {}, rDozens: null, rLastDozens: null, rScoutActive: false,
       waitingDeficitResume: false, recArmed: false, reloadWatchdogActive: false,
     });

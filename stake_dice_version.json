@@ -1,8 +1,8 @@
 {
-  "version": "4.6.0",
-  "script_version": "4.6.0",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.6.0/StakeDiceOverlay.exe",
+  "version": "4.6.1",
+  "script_version": "4.6.1",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.6.1/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "9e43137e76315c56f728d26b9de21a31223a337af0ccf3cec9858a8bc1708c6a",
-  "notes": "v4.6.0: Step 0 toggle, separate T2+ Steps, warmup-paused timer, Tier-1 deficit +/- fix, Tracker WARM/GATE colors & MaxLoss preservation."
+  "sha256": "7f68493e5856ee3df4d7646f46c41bb6801d1de7b7b52278a30c0cc617479b0f",
+  "notes": "v4.6.1: Preserve Goal, Profit, Device Earned, Start Balance, Deficit, MaxLoss & warmup-paused Timer across Cold@/MaxRnd reloads."
 }
