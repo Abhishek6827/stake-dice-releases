@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      4.6.1
-// @description  Cold@/MaxRnd reload preserves Goal, Profit, Device Earned, Start Balance, Deficit, MaxLoss & warmup-paused Timer (resets only R/W/L, Step & Tier).
+// @version      4.6.2
+// @description  Fix stale WARM/GATE<=70 Tracker status after warmup exits (send gate_state=run + Hub keep_blank_values fix).
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
 // @run-at       document-idle
@@ -22,7 +22,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '4.6.1';
+  const APP_VERSION = '4.6.2';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -1886,7 +1886,7 @@
     qs += `&balance=${encodeURIComponent(b.live)}&start_bal=${encodeURIComponent(b.start)}`;
     qs += `&dev_rounds=${Number(sess.localRounds) || 0}&dev_wins=${Number(sess.localWins) || 0}&dev_losses=${Number(sess.localLosses) || 0}`;
     qs += `&step=${m.step}&tier=${m.tier}&step_bet=${encodeURIComponent(m.step_bet)}&wait_b=${m.wait_b ? '1' : '0'}`;
-    qs += `&gate_state=${encodeURIComponent(getGateState())}`;
+    qs += `&gate_state=${encodeURIComponent(getGateState() || 'run')}`;
     if (m.pat_tag) qs += `&pat_tag=${encodeURIComponent(m.pat_tag)}`;
     const tLim = timerLimitSec();
     const tEl = tLim > 0 ? Math.min(tLim, timerElapsedSec(currentActiveSec(), running ? null : cfg.maxRunMinutes)) : 0;
