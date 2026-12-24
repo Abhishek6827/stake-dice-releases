@@ -1,8 +1,8 @@
 {
-    "version":  "4.8.2",
-    "script_version":  "4.8.2",
-    "exe_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.8.2/StakeDiceOverlay.exe",
+    "version":  "4.8.3",
+    "script_version":  "4.8.3",
+    "exe_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.8.3/StakeDiceOverlay.exe",
     "script_url":  "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-    "sha256":  "f10db2aed41f0b3c4766c8d4ff9d409091005a44cf5a35f4eddf51996687a732",
-    "notes":  "v4.8.2: Require a final Wait-B (B win) after LowL reaches target (e.g. ABAABA -\u003e Wait-B -\u003e Step 1) so every real step fires strictly after B."
+    "sha256":  "cd7557c626e51749827f21c6dc305a37e79786f73565273da0faf5777eca8383",
+    "notes":  "v4.8.3: Show live LowL progress (0/3, 1/3, 1/3B armed, 3/3-\u003eB final Wait-B, [LL:3]) across Overlay, Tampermonkey HUD, and Telegram trackers."
 }

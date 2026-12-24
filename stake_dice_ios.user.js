@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      4.8.2
+// @version      4.8.3
 // @description  Independent T2+ Step 0 toggle (T2S0: ON/OFF) + fix stale WARM/GATE<=70 Tracker status after warmup exits.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
@@ -22,7 +22,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '4.8.2';
+  const APP_VERSION = '4.8.3';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -1648,7 +1648,26 @@
     return (Number(sess.rounds) || 0) < WAIT_B_TRIGGER_WARMUP_ROUNDS;
   }
 
+  function getLowLossInfo() {
+    const n = lowLossTriggerCount(cfg);
+    if (n <= 0) return '';
+    const cur = Math.max(0, Number(sess.entryLowLossStreak) || 0);
+    if (sess.waitingLowLoss) {
+      return (Number(sess.entryLowConsecB) || 0) >= 1 ? `${cur}/${n}B` : `${cur}/${n}`;
+    }
+    if (sess.waitingForB && (sess.currentStep | 0) <= 1 && cur >= n) {
+      return `${n}/${n}->B`;
+    }
+    return `${n}`;
+  }
+
   function getGateState() {
+    const n = lowLossTriggerCount(cfg);
+    if (n > 0) {
+      if (sess.waitingLowLoss) return 'lowl';
+      if (sess.waitingForB && (sess.currentStep | 0) <= 1 && (Number(sess.entryLowLossStreak) || 0) >= n) return 'lowb';
+      return '';
+    }
     if (!isWaitBTriggerWinGateBlocked()) return '';
     return isInWarmup() ? 'warm' : 'gate';
   }
@@ -1951,6 +1970,7 @@
     qs += `&dev_rounds=${Number(sess.localRounds) || 0}&dev_wins=${Number(sess.localWins) || 0}&dev_losses=${Number(sess.localLosses) || 0}`;
     qs += `&step=${m.step}&tier=${m.tier}&step_bet=${encodeURIComponent(m.step_bet)}&wait_b=${m.wait_b ? '1' : '0'}`;
     qs += `&gate_state=${encodeURIComponent(getGateState() || 'run')}`;
+    qs += `&ll_info=${encodeURIComponent(getLowLossInfo())}`;
     if (m.pat_tag) qs += `&pat_tag=${encodeURIComponent(m.pat_tag)}`;
     const tLim = timerLimitSec();
     const tEl = tLim > 0 ? Math.min(tLim, timerElapsedSec(currentActiveSec(), running ? null : cfg.maxRunMinutes)) : 0;
@@ -1981,6 +2001,7 @@
           step_bet: mOff.step_bet,
           wait_b: mOff.wait_b,
           gate_state: getGateState(),
+          ll_info: getLowLossInfo(),
           start_balance: bInfo.start,
           balance: bInfo.live,
           profit: String(sess.localProfit || 0),
@@ -2024,11 +2045,15 @@
       const did = esc(r.device_name || r.device_id || 'dev') + (r.is_host ? ' [H]' : '') + (r.is_recovery ? ' [REC]' : '');
       const rnds = Number(r.rounds) || 0;
       const gsR = String(r.gate_state || '').toLowerCase();
+      const llRaw = String(r.ll_info || '').trim();
+      const llDisp = esc(llRaw.replace('->B', '→B'));
       let stLbl = 'STOP';
       let stCol = '#f87171';
       if (!r.online) { stLbl = 'OFF'; stCol = '#64748b'; }
       else if (r.running && gsR === 'warm') { stLbl = `WARM ${rnds}/50`; stCol = '#38bdf8'; }
       else if (r.running && gsR === 'gate') { stLbl = 'GATE<=70'; stCol = '#fbbf24'; }
+      else if (r.running && gsR === 'lowl') { stLbl = llDisp ? `LOW-L ${llDisp}` : 'LOW-L'; stCol = '#facc15'; }
+      else if (r.running && gsR === 'lowb') { stLbl = llDisp ? `LL ${llDisp}` : 'LL→B'; stCol = '#2dd4bf'; }
       else if (r.running) { stLbl = 'RUN'; stCol = '#34d399'; }
       else if (r.wait_def) { stLbl = 'WAIT-D'; stCol = '#fb923c'; }
       else if (r.rec_wait) { stLbl = 'REC-WAIT'; stCol = '#fbbf24'; }
@@ -2043,7 +2068,8 @@
       const trNum = Number(r.tier) || 1;
       const stBet = esc(String(r.step_bet || '').trim());
       const patTxt = esc(String(r.pat_tag || '').trim());
-      const stepTag = `${trNum >= 2 ? `T${trNum} S${stNum}` : `S${stNum}`}${r.wait_b ? '(B)' : ''}${stBet ? ` • ${stBet}` : ''}${patTxt ? ` [${patTxt}]` : ''}`;
+      const llTag = llDisp ? ` [LL:${llDisp}]` : '';
+      const stepTag = `${trNum >= 2 ? `T${trNum} S${stNum}` : `S${stNum}`}${r.wait_b ? '(B)' : ''}${stBet ? ` • ${stBet}` : ''}${llTag}${patTxt ? ` [${patTxt}]` : ''}`;
       const wins = Number(r.wins) || 0;
       const losses = Number(r.losses) || 0;
       const winPct = rnds > 0 ? ((wins / rnds) * 100).toFixed(1) : '0.0';
