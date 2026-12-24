@@ -1,8 +1,8 @@
 {
-    "version":  "4.8.0",
-    "script_version":  "4.8.0",
-    "exe_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.8.0/StakeDiceOverlay.exe",
+    "version":  "4.8.1",
+    "script_version":  "4.8.1",
+    "exe_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.8.1/StakeDiceOverlay.exe",
     "script_url":  "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-    "sha256":  "2d0e2f0c99537646a264875c358d6211ce96937c3c46d5413d6e301f6cf2e185",
-    "notes":  "v4.8.0: Add consecutive Low-Loss entry trigger (LowL input beside S0/T2S0, TG /set lowloss=N) overriding S0, T2S0 \u0026 50-round warmup on Wait-B Trigger/Dynamic (Dice, Tier 1 \u0026 2+); pure real-bet Win%."
+    "sha256":  "a6c4e74f44977ae706dba4ad4fbfab929853270046be071205139e6728441dcb",
+    "notes":  "v4.8.1: Fix LowL trigger to use Wait-B B-\u003eA pattern (ABA=1, ABAABA=2, BA=1) and reset count to 0 only on BB (2 consecutive wins)."
 }

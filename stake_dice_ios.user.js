@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      4.8.0
+// @version      4.8.1
 // @description  Independent T2+ Step 0 toggle (T2S0: ON/OFF) + fix stale WARM/GATE<=70 Tracker status after warmup exits.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
@@ -22,7 +22,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '4.8.0';
+  const APP_VERSION = '4.8.1';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -461,6 +461,7 @@
       waitingForB: false,
       waitingLowLoss: false,
       entryLowLossStreak: 0,
+      entryLowConsecB: 0,
       scoutWinsRemaining: 0,
       scoutWinsTarget: 0,
       aaLossStreak: 0,
@@ -1038,7 +1039,7 @@
           </label>
           <button id="sd-step0-btn" type="button" title="Toggle Tier 1 Step 0 base repeat (ON: 0->1->2, OFF: 1->2->3)" style="display:${(!isRouletteActive() && hasStepZeroRepeat(cfg.strategy)) ? 'inline-block' : 'none'};background:${cfg.enableStepZero !== false ? '#0f766e' : '#1e293b'};color:${cfg.enableStepZero !== false ? '#ccfbf1' : '#94a3b8'};border:1px solid #475569;padding:3px 6px;border-radius:4px;font-weight:700;cursor:pointer;">S0: ${cfg.enableStepZero !== false ? 'ON' : 'OFF'}</button>
           <button id="sd-t2step0-btn" type="button" title="Toggle Tier 2+ Step 0 base repeat (ON: 0->1->2, OFF: 1->2->3)" style="display:${(!isRouletteActive() && hasStepZeroRepeat(cfg.strategy)) ? 'inline-block' : 'none'};background:${cfg.enableTier2StepZero !== false ? '#0f766e' : '#1e293b'};color:${cfg.enableTier2StepZero !== false ? '#ccfbf1' : '#94a3b8'};border:1px solid #475569;padding:3px 6px;border-radius:4px;font-weight:700;cursor:pointer;">T2S0: ${cfg.enableTier2StepZero !== false ? 'ON' : 'OFF'}</button>
-          <label id="sd-lowloss-wrap" title="Consecutive Low losses before Step 1 real bet (0 = Off; >0 disables S0, T2S0 & 50-round warmup)" style="display:${(!isRouletteActive() && hasStepZeroRepeat(cfg.strategy)) ? 'flex' : 'none'};align-items:center;gap:2px;color:#fbbf24;font-weight:700;">
+          <label id="sd-lowloss-wrap" title="Wait-B Low-Loss trigger (B->A = +1 loss, e.g. ABA=1 ABAABA=2; BB resets to 0) before Step 1. 0=Off; >0 disables S0, T2S0 & warmup" style="display:${(!isRouletteActive() && hasStepZeroRepeat(cfg.strategy)) ? 'flex' : 'none'};align-items:center;gap:2px;color:#fbbf24;font-weight:700;">
             LowL <input id="sd-lowloss" value="${cfg.lowLossTrigger || 0}" style="width:28px;background:#1e293b;color:#fbbf24;border:0;padding:3px;border-radius:4px;text-align:center;">
           </label>
         </div>
@@ -1486,7 +1487,7 @@
       }
       if (remSeq > (Number(sess.syncResetSeq) || 0)) {
         Object.assign(sess, {
-          currentStep: minStep, tier: 1, waitingForB: false, waitingLowLoss: false, entryLowLossStreak: 0, scoutWinsRemaining: 0, scoutWinsTarget: 0, aaLossStreak: 0,
+          currentStep: minStep, tier: 1, waitingForB: false, waitingLowLoss: false, entryLowLossStreak: 0, entryLowConsecB: 0, scoutWinsRemaining: 0, scoutWinsTarget: 0, aaLossStreak: 0,
           rollingOutcomes: [], winBrakeActive: false, rollSide: 'over', sideRoundCount: 0, sideLastFlipActiveSec: 0, peakGoalProfit: 0,
           tierLossAccum: 0, recoveryDeficit: 0,
           rounds: 0, wins: 0, losses: 0, resets: 0, curLossStreak: 0, longestLossStreak: 0,
@@ -1587,6 +1588,7 @@
   function armLowLossEntry() {
     const n = lowLossTriggerCount(cfg);
     sess.entryLowLossStreak = 0;
+    sess.entryLowConsecB = 0;
     if (n > 0) {
       armScout(0);
       sess.waitingLowLoss = true;
@@ -1612,9 +1614,10 @@
       }
       return false;
     }
-    if (sess.waitingLowLoss || (Number(sess.entryLowLossStreak) || 0) > 0) {
+    if (sess.waitingLowLoss || (Number(sess.entryLowLossStreak) || 0) > 0 || (Number(sess.entryLowConsecB) || 0) > 0) {
       sess.waitingLowLoss = false;
       sess.entryLowLossStreak = 0;
+      sess.entryLowConsecB = 0;
     }
     const blocked = isWaitBTriggerWinGateBlocked();
     if (blocked && !sess.waitingForB) {
@@ -1655,7 +1658,7 @@
     const liveBal = findLiveBalanceStr() || sess.liveBalance || '';
     const keptDeficit = cleanFloat(Math.max(0, Number(sess.recoveryDeficit) || 0));
     Object.assign(sess, {
-      currentStep: minStep, tier: 1, waitingForB: false, waitingLowLoss: false, entryLowLossStreak: 0, scoutWinsRemaining: 0, scoutWinsTarget: 0, aaLossStreak: 0,
+      currentStep: minStep, tier: 1, waitingForB: false, waitingLowLoss: false, entryLowLossStreak: 0, entryLowConsecB: 0, scoutWinsRemaining: 0, scoutWinsTarget: 0, aaLossStreak: 0,
       rollingOutcomes: [], winBrakeActive: false, rollSide: 'over', sideRoundCount: 0, sideLastFlipActiveSec: 0, patTag: '',
       tierLossAccum: 0, recoveryDeficit: keptDeficit,
       rounds: 0, wins: 0, losses: 0, resets: 0, curLossStreak: 0,
@@ -2471,7 +2474,7 @@
 
     const resetBal = findLiveBalanceStr() || '';
     Object.assign(sess, {
-      currentStep: minStep, tier: 1, waitingForB: false, waitingLowLoss: false, entryLowLossStreak: 0, scoutWinsRemaining: 0, scoutWinsTarget: 0, aaLossStreak: 0,
+      currentStep: minStep, tier: 1, waitingForB: false, waitingLowLoss: false, entryLowLossStreak: 0, entryLowConsecB: 0, scoutWinsRemaining: 0, scoutWinsTarget: 0, aaLossStreak: 0,
       rollingOutcomes: [], winBrakeActive: false, rollSide: 'over', sideRoundCount: 0, sideLastFlipActiveSec: 0, peakGoalProfit: 0, patTag: '',
       tierLossAccum: 0, recoveryDeficit: 0,
       rounds: 0, wins: 0, losses: 0, resets: 0, curLossStreak: 0, longestLossStreak: 0,
@@ -3034,17 +3037,28 @@
         if (llN <= 0) {
           sess.waitingLowLoss = false;
           sess.entryLowLossStreak = 0;
+          sess.entryLowConsecB = 0;
         } else if (after.isWin) {
-          sess.entryLowLossStreak = 0;
-          $('sd-status').textContent = `Low WIN on ${betStr} — reset Low-Loss 0/${llN}`;
-        } else {
-          sess.entryLowLossStreak = (Number(sess.entryLowLossStreak) || 0) + 1;
-          if (sess.entryLowLossStreak >= llN) {
-            sess.waitingLowLoss = false;
-            $('sd-status').textContent = `Low-Loss ${sess.entryLowLossStreak}/${llN} hit! Firing Step 1...`;
+          sess.entryLowConsecB = (Number(sess.entryLowConsecB) || 0) + 1;
+          if (sess.entryLowConsecB >= 2) {
+            sess.entryLowLossStreak = 0;
+            $('sd-status').textContent = `Low BB (2x WIN) on ${betStr} — reset Low-Loss 0/${llN}`;
           } else {
-            $('sd-status').textContent = `Low-Loss ${sess.entryLowLossStreak}/${llN} — Low A on ${betStr}...`;
+            $('sd-status').textContent = `Low B on ${betStr} (armed) — Low-Loss ${Number(sess.entryLowLossStreak) || 0}/${llN}`;
           }
+        } else {
+          if ((Number(sess.entryLowConsecB) || 0) >= 1) {
+            sess.entryLowLossStreak = (Number(sess.entryLowLossStreak) || 0) + 1;
+            if (sess.entryLowLossStreak >= llN) {
+              sess.waitingLowLoss = false;
+              $('sd-status').textContent = `Low-Loss ${sess.entryLowLossStreak}/${llN} (B→A) hit! Firing Step 1...`;
+            } else {
+              $('sd-status').textContent = `Low-Loss ${sess.entryLowLossStreak}/${llN} (B→A) on ${betStr}...`;
+            }
+          } else {
+            $('sd-status').textContent = `Low A on ${betStr} (wait B) — Low-Loss ${Number(sess.entryLowLossStreak) || 0}/${llN}`;
+          }
+          sess.entryLowConsecB = 0;
         }
         advanceSideOnRound(true);
       } else if (isScoutRound) {
@@ -3184,6 +3198,7 @@
                 armLowLossEntry();
               } else {
                 sess.entryLowLossStreak = 0;
+                sess.entryLowConsecB = 0;
                 sess.waitingLowLoss = false;
                 armScout(requiredScoutAfterLoss());
               }
