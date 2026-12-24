@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      4.8.1
+// @version      4.8.2
 // @description  Independent T2+ Step 0 toggle (T2S0: ON/OFF) + fix stale WARM/GATE<=70 Tracker status after warmup exits.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
@@ -22,7 +22,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '4.8.1';
+  const APP_VERSION = '4.8.2';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -1039,7 +1039,7 @@
           </label>
           <button id="sd-step0-btn" type="button" title="Toggle Tier 1 Step 0 base repeat (ON: 0->1->2, OFF: 1->2->3)" style="display:${(!isRouletteActive() && hasStepZeroRepeat(cfg.strategy)) ? 'inline-block' : 'none'};background:${cfg.enableStepZero !== false ? '#0f766e' : '#1e293b'};color:${cfg.enableStepZero !== false ? '#ccfbf1' : '#94a3b8'};border:1px solid #475569;padding:3px 6px;border-radius:4px;font-weight:700;cursor:pointer;">S0: ${cfg.enableStepZero !== false ? 'ON' : 'OFF'}</button>
           <button id="sd-t2step0-btn" type="button" title="Toggle Tier 2+ Step 0 base repeat (ON: 0->1->2, OFF: 1->2->3)" style="display:${(!isRouletteActive() && hasStepZeroRepeat(cfg.strategy)) ? 'inline-block' : 'none'};background:${cfg.enableTier2StepZero !== false ? '#0f766e' : '#1e293b'};color:${cfg.enableTier2StepZero !== false ? '#ccfbf1' : '#94a3b8'};border:1px solid #475569;padding:3px 6px;border-radius:4px;font-weight:700;cursor:pointer;">T2S0: ${cfg.enableTier2StepZero !== false ? 'ON' : 'OFF'}</button>
-          <label id="sd-lowloss-wrap" title="Wait-B Low-Loss trigger (B->A = +1 loss, e.g. ABA=1 ABAABA=2; BB resets to 0) before Step 1. 0=Off; >0 disables S0, T2S0 & warmup" style="display:${(!isRouletteActive() && hasStepZeroRepeat(cfg.strategy)) ? 'flex' : 'none'};align-items:center;gap:2px;color:#fbbf24;font-weight:700;">
+          <label id="sd-lowloss-wrap" title="Wait-B Low-Loss trigger (B->A = +1 loss, e.g. ABA=1 ABAABA=2; BB resets to 0; then Wait-B before Step 1). 0=Off; >0 disables S0, T2S0 & warmup" style="display:${(!isRouletteActive() && hasStepZeroRepeat(cfg.strategy)) ? 'flex' : 'none'};align-items:center;gap:2px;color:#fbbf24;font-weight:700;">
             LowL <input id="sd-lowloss" value="${cfg.lowLossTrigger || 0}" style="width:28px;background:#1e293b;color:#fbbf24;border:0;padding:3px;border-radius:4px;text-align:center;">
           </label>
         </div>
@@ -3051,7 +3051,8 @@
             sess.entryLowLossStreak = (Number(sess.entryLowLossStreak) || 0) + 1;
             if (sess.entryLowLossStreak >= llN) {
               sess.waitingLowLoss = false;
-              $('sd-status').textContent = `Low-Loss ${sess.entryLowLossStreak}/${llN} (B→A) hit! Firing Step 1...`;
+              armScout(1);
+              $('sd-status').textContent = `Low-Loss ${sess.entryLowLossStreak}/${llN} (B→A) hit! Waiting B -> Step 1...`;
             } else {
               $('sd-status').textContent = `Low-Loss ${sess.entryLowLossStreak}/${llN} (B→A) on ${betStr}...`;
             }
