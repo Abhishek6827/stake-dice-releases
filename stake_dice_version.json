@@ -1,8 +1,8 @@
 {
-  "version": "4.7.0",
-  "script_version": "4.7.0",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.7.0/StakeDiceOverlay.exe",
-  "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "471375a8febf56658248a60aae36109131d3730c4cb1a2fee7e1f63896e221b6",
-  "notes": "v4.7.0: Independent T2+ Step 0 toggle (T2S0: ON/OFF) + includes v4.6.2 stale WARM/GATE<=70 Tracker status fix."
+    "version":  "4.7.1",
+    "script_version":  "4.7.1",
+    "exe_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.7.1/StakeDiceOverlay.exe",
+    "script_url":  "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
+    "sha256":  "69f8ce2b5ce352a7794d76306d36bdddd053955a7ebdabbc3618c87db61fa3ca",
+    "notes":  "v4.7.1: Hide Host (is_host) device row and counts from Overlay, Tampermonkey HUD, and Telegram trackers."
 }

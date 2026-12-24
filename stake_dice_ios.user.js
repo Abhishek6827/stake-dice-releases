@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      4.7.0
+// @version      4.7.1
 // @description  Independent T2+ Step 0 toggle (T2S0: ON/OFF) + fix stale WARM/GATE<=70 Tracker status after warmup exits.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
@@ -22,7 +22,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '4.7.0';
+  const APP_VERSION = '4.7.1';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -1916,7 +1916,7 @@
     const useSync = syncOnline && cfg.syncUrl && latestSnap && latestSnap.ok && Array.isArray(latestSnap.device_tracker);
     const mOff = getLocalStepMeta();
     const rows = useSync
-      ? latestSnap.device_tracker
+      ? latestSnap.device_tracker.filter((r) => !r.is_host)
       : [{
           device_id: deviceId,
           device_name: getDeviceDisplayName(),
