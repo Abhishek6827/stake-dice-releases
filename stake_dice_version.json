@@ -1,8 +1,8 @@
 {
-    "version":  "4.7.1",
-    "script_version":  "4.7.1",
-    "exe_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.7.1/StakeDiceOverlay.exe",
+    "version":  "4.8.0",
+    "script_version":  "4.8.0",
+    "exe_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.8.0/StakeDiceOverlay.exe",
     "script_url":  "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-    "sha256":  "69f8ce2b5ce352a7794d76306d36bdddd053955a7ebdabbc3618c87db61fa3ca",
-    "notes":  "v4.7.1: Hide Host (is_host) device row and counts from Overlay, Tampermonkey HUD, and Telegram trackers."
+    "sha256":  "2d0e2f0c99537646a264875c358d6211ce96937c3c46d5413d6e301f6cf2e185",
+    "notes":  "v4.8.0: Add consecutive Low-Loss entry trigger (LowL input beside S0/T2S0, TG /set lowloss=N) overriding S0, T2S0 \u0026 50-round warmup on Wait-B Trigger/Dynamic (Dice, Tier 1 \u0026 2+); pure real-bet Win%."
 }

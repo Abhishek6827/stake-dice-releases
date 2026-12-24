@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      4.7.1
+// @version      4.8.0
 // @description  Independent T2+ Step 0 toggle (T2S0: ON/OFF) + fix stale WARM/GATE<=70 Tracker status after warmup exits.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
@@ -22,7 +22,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '4.7.1';
+  const APP_VERSION = '4.8.0';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -180,6 +180,7 @@
     lowBet: '0.1',
     enableStepZero: true,
     enableTier2StepZero: true,
+    lowLossTrigger: 0,
     coldCapRounds: 0,
     maxSessionRounds: 0,
     switchAfterStep: 0,
@@ -235,8 +236,14 @@
   function hasStepZeroRepeat(s) {
     return s === 'wait_b_trigger' || s === 'wait_b_dynamic';
   }
-  function initialStepForStrategy(s, gm = cfg.gameMode, step0On = cfg.enableStepZero, tier = 1, t2Step0On = cfg.enableTier2StepZero) {
+  function lowLossTriggerCount(c = cfg) {
+    if (normalizeGameMode(c.gameMode) === 'roulette' || !hasStepZeroRepeat(c.strategy)) return 0;
+    const n = Math.max(0, parseInt(c.lowLossTrigger || '0', 10) || 0);
+    return n > 0 ? n : 0;
+  }
+  function initialStepForStrategy(s, gm = cfg.gameMode, step0On = cfg.enableStepZero, tier = 1, t2Step0On = cfg.enableTier2StepZero, lowLossTrig = cfg.lowLossTrigger) {
     if (normalizeGameMode(gm) === 'roulette' || !hasStepZeroRepeat(s)) return 1;
+    if ((parseInt(lowLossTrig || '0', 10) || 0) > 0) return 1;
     if ((Number(tier) || 1) >= 2) return t2Step0On !== false ? 0 : 1;
     return step0On !== false ? 0 : 1;
   }
@@ -370,6 +377,7 @@
       lowBet: RESET_DEFAULTS.lowBet,
       enableStepZero: RESET_DEFAULTS.enableStepZero,
       enableTier2StepZero: RESET_DEFAULTS.enableTier2StepZero,
+      lowLossTrigger: RESET_DEFAULTS.lowLossTrigger,
       coldCapRounds: RESET_DEFAULTS.coldCapRounds,
       maxSessionRounds: RESET_DEFAULTS.maxSessionRounds,
       switchAfterStep: RESET_DEFAULTS.switchAfterStep,
@@ -451,6 +459,8 @@
       tierLossAccum: 0,
       recoveryDeficit: 0,
       waitingForB: false,
+      waitingLowLoss: false,
+      entryLowLossStreak: 0,
       scoutWinsRemaining: 0,
       scoutWinsTarget: 0,
       aaLossStreak: 0,
@@ -1028,6 +1038,9 @@
           </label>
           <button id="sd-step0-btn" type="button" title="Toggle Tier 1 Step 0 base repeat (ON: 0->1->2, OFF: 1->2->3)" style="display:${(!isRouletteActive() && hasStepZeroRepeat(cfg.strategy)) ? 'inline-block' : 'none'};background:${cfg.enableStepZero !== false ? '#0f766e' : '#1e293b'};color:${cfg.enableStepZero !== false ? '#ccfbf1' : '#94a3b8'};border:1px solid #475569;padding:3px 6px;border-radius:4px;font-weight:700;cursor:pointer;">S0: ${cfg.enableStepZero !== false ? 'ON' : 'OFF'}</button>
           <button id="sd-t2step0-btn" type="button" title="Toggle Tier 2+ Step 0 base repeat (ON: 0->1->2, OFF: 1->2->3)" style="display:${(!isRouletteActive() && hasStepZeroRepeat(cfg.strategy)) ? 'inline-block' : 'none'};background:${cfg.enableTier2StepZero !== false ? '#0f766e' : '#1e293b'};color:${cfg.enableTier2StepZero !== false ? '#ccfbf1' : '#94a3b8'};border:1px solid #475569;padding:3px 6px;border-radius:4px;font-weight:700;cursor:pointer;">T2S0: ${cfg.enableTier2StepZero !== false ? 'ON' : 'OFF'}</button>
+          <label id="sd-lowloss-wrap" title="Consecutive Low losses before Step 1 real bet (0 = Off; >0 disables S0, T2S0 & 50-round warmup)" style="display:${(!isRouletteActive() && hasStepZeroRepeat(cfg.strategy)) ? 'flex' : 'none'};align-items:center;gap:2px;color:#fbbf24;font-weight:700;">
+            LowL <input id="sd-lowloss" value="${cfg.lowLossTrigger || 0}" style="width:28px;background:#1e293b;color:#fbbf24;border:0;padding:3px;border-radius:4px;text-align:center;">
+          </label>
         </div>
         <div id="sd-side-wrap" style="display:${isRouletteActive() ? 'none' : 'flex'};gap:4px;margin-top:4px;align-items:center;">
           <select id="sd-sidemode" title="Mutual Exclusive Over/Under Mode (Off / Rounds / Mins)" style="flex:1;background:#1e293b;color:#c084fc;border:1px solid #334155;border-radius:4px;padding:3px;font-weight:700;">
@@ -1275,22 +1288,29 @@
     if ($('sd-wb-cap-wrap')) $('sd-wb-cap-wrap').style.display = (!isRlt && cfg.strategy === 'wait_b_trigger') ? 'grid' : 'none';
     if ($('sd-tiers-wrap')) $('sd-tiers-wrap').style.display = isEffectiveTiered() ? 'flex' : 'none';
     if ($('sd-low-wrap')) $('sd-low-wrap').style.display = isEffectiveScout() ? 'flex' : 'none';
+    const showS0 = !isRlt && hasStepZeroRepeat(cfg.strategy);
+    const llActive = lowLossTriggerCount(cfg) > 0;
     if ($('sd-step0-btn')) {
-      const showS0 = !isRlt && hasStepZeroRepeat(cfg.strategy);
       $('sd-step0-btn').style.display = showS0 ? 'inline-block' : 'none';
-      const s0On = cfg.enableStepZero !== false;
+      const s0On = !llActive && cfg.enableStepZero !== false;
+      $('sd-step0-btn').disabled = llActive;
+      $('sd-step0-btn').style.opacity = llActive ? '0.45' : '1';
+      $('sd-step0-btn').style.cursor = llActive ? 'not-allowed' : 'pointer';
       $('sd-step0-btn').textContent = `S0: ${s0On ? 'ON' : 'OFF'}`;
       $('sd-step0-btn').style.background = s0On ? '#0f766e' : '#1e293b';
       $('sd-step0-btn').style.color = s0On ? '#ccfbf1' : '#94a3b8';
     }
     if ($('sd-t2step0-btn')) {
-      const showS0 = !isRlt && hasStepZeroRepeat(cfg.strategy);
       $('sd-t2step0-btn').style.display = showS0 ? 'inline-block' : 'none';
-      const t2On = cfg.enableTier2StepZero !== false;
+      const t2On = !llActive && cfg.enableTier2StepZero !== false;
+      $('sd-t2step0-btn').disabled = llActive;
+      $('sd-t2step0-btn').style.opacity = llActive ? '0.45' : '1';
+      $('sd-t2step0-btn').style.cursor = llActive ? 'not-allowed' : 'pointer';
       $('sd-t2step0-btn').textContent = `T2S0: ${t2On ? 'ON' : 'OFF'}`;
       $('sd-t2step0-btn').style.background = t2On ? '#0f766e' : '#1e293b';
       $('sd-t2step0-btn').style.color = t2On ? '#ccfbf1' : '#94a3b8';
     }
+    if ($('sd-lowloss-wrap')) $('sd-lowloss-wrap').style.display = showS0 ? 'flex' : 'none';
   }
 
   function applyHostConfig(hc) {
@@ -1302,6 +1322,7 @@
     if (hc.tier2_max_steps !== undefined) { cfg.tier2MaxSteps = Math.max(0, parseInt(hc.tier2_max_steps, 10) || 0); if ($('sd-t2steps')) $('sd-t2steps').value = cfg.tier2MaxSteps > 0 ? String(cfg.tier2MaxSteps) : ''; }
     if (hc.enable_step_zero !== undefined) { cfg.enableStepZero = Boolean(hc.enable_step_zero); }
     if (hc.enable_tier2_step_zero !== undefined) { cfg.enableTier2StepZero = Boolean(hc.enable_tier2_step_zero); }
+    if (hc.low_loss_trigger !== undefined) { cfg.lowLossTrigger = Math.max(0, Math.min(50, parseInt(hc.low_loss_trigger, 10) || 0)); if ($('sd-lowloss')) $('sd-lowloss').value = String(cfg.lowLossTrigger); }
     if (hc.max_tiers !== undefined) { cfg.maxTiers = Math.max(1, parseInt(hc.max_tiers, 10) || 2); $('sd-tiers').value = String(cfg.maxTiers); }
     if (hc.tier_multiplier !== undefined) { cfg.tierMult = String(hc.tier_multiplier || '').trim(); $('sd-tmult').value = cfg.tierMult; }
     if (hc.low_bet !== undefined) { cfg.lowBet = String(hc.low_bet); $('sd-low').value = cfg.lowBet; }
@@ -1465,7 +1486,7 @@
       }
       if (remSeq > (Number(sess.syncResetSeq) || 0)) {
         Object.assign(sess, {
-          currentStep: minStep, tier: 1, waitingForB: false, scoutWinsRemaining: 0, scoutWinsTarget: 0, aaLossStreak: 0,
+          currentStep: minStep, tier: 1, waitingForB: false, waitingLowLoss: false, entryLowLossStreak: 0, scoutWinsRemaining: 0, scoutWinsTarget: 0, aaLossStreak: 0,
           rollingOutcomes: [], winBrakeActive: false, rollSide: 'over', sideRoundCount: 0, sideLastFlipActiveSec: 0, peakGoalProfit: 0,
           tierLossAccum: 0, recoveryDeficit: 0,
           rounds: 0, wins: 0, losses: 0, resets: 0, curLossStreak: 0, longestLossStreak: 0,
@@ -1474,6 +1495,7 @@
           localProfit: 0, localGoalProfit: 0, localRounds: 0, localWins: 0, localLosses: 0,
           stepHits: {}, rDozens: null, rLastDozens: null, rScoutActive: false, syncResetSeq: remSeq, waitingDeficitResume: false, reloadWatchdogActive: false,
         });
+        armLowLossEntry();
       }
       const prevLocalDef = Number(sess.recoveryDeficit) || 0;
       if (snap.universal_profit !== undefined) sess.sessionProfit = parseFloat(snap.universal_profit) || 0;
@@ -1562,7 +1584,19 @@
     return { r, w, l, pct };
   }
 
+  function armLowLossEntry() {
+    const n = lowLossTriggerCount(cfg);
+    sess.entryLowLossStreak = 0;
+    if (n > 0) {
+      armScout(0);
+      sess.waitingLowLoss = true;
+    } else {
+      sess.waitingLowLoss = false;
+    }
+  }
+
   function isWaitBTriggerWinGateBlocked() {
+    if (lowLossTriggerCount(cfg) > 0) return false;
     if (isRouletteActive()) return false;
     if (cfg.strategy !== 'wait_b_trigger') return false;
     const { r, w } = soloWinStatsForGate();
@@ -1571,6 +1605,17 @@
   }
 
   function ensureWaitBTriggerGate() {
+    const llN = lowLossTriggerCount(cfg);
+    if (llN > 0) {
+      if ((sess.currentStep | 0) <= 1 && !sess.waitingForB && !sess.waitingLowLoss && (Number(sess.entryLowLossStreak) || 0) < llN) {
+        armLowLossEntry();
+      }
+      return false;
+    }
+    if (sess.waitingLowLoss || (Number(sess.entryLowLossStreak) || 0) > 0) {
+      sess.waitingLowLoss = false;
+      sess.entryLowLossStreak = 0;
+    }
     const blocked = isWaitBTriggerWinGateBlocked();
     if (blocked && !sess.waitingForB) {
       armScout(1);
@@ -1595,6 +1640,7 @@
   }
 
   function isInWarmup() {
+    if (lowLossTriggerCount(cfg) > 0) return false;
     if (isRouletteActive() || cfg.strategy !== 'wait_b_trigger') return false;
     return (Number(sess.rounds) || 0) < WAIT_B_TRIGGER_WARMUP_ROUNDS;
   }
@@ -1609,7 +1655,7 @@
     const liveBal = findLiveBalanceStr() || sess.liveBalance || '';
     const keptDeficit = cleanFloat(Math.max(0, Number(sess.recoveryDeficit) || 0));
     Object.assign(sess, {
-      currentStep: minStep, tier: 1, waitingForB: false, scoutWinsRemaining: 0, scoutWinsTarget: 0, aaLossStreak: 0,
+      currentStep: minStep, tier: 1, waitingForB: false, waitingLowLoss: false, entryLowLossStreak: 0, scoutWinsRemaining: 0, scoutWinsTarget: 0, aaLossStreak: 0,
       rollingOutcomes: [], winBrakeActive: false, rollSide: 'over', sideRoundCount: 0, sideLastFlipActiveSec: 0, patTag: '',
       tierLossAccum: 0, recoveryDeficit: keptDeficit,
       rounds: 0, wins: 0, losses: 0, resets: 0, curLossStreak: 0,
@@ -1741,6 +1787,7 @@
     sess.rDozens = null;
     sess.rLastDozens = null;
     sess.rScoutActive = false;
+    armLowLossEntry();
   }
 
   function isRecWaitState() {
@@ -1883,7 +1930,7 @@
       step,
       tier: effTier,
       step_bet: computeStepStr(cfg, step, effTier),
-      wait_b: Boolean(sess.waitingForB),
+      wait_b: Boolean(sess.waitingForB || sess.waitingLowLoss),
       pat_tag: getLivePatTag(),
     };
   }
@@ -2081,6 +2128,7 @@
     cfg.tierMult = String($('sd-tmult').value || '').trim();
     $('sd-tmult').placeholder = cfg.lossMult || RESET_DEFAULTS.lossMult;
     cfg.lowBet = $('sd-low').value.trim() || RESET_DEFAULTS.lowBet;
+    cfg.lowLossTrigger = Math.max(0, Math.min(50, parseInt(($('sd-lowloss') ? $('sd-lowloss').value : cfg.lowLossTrigger) || '0', 10) || 0));
     cfg.coldCapRounds = Math.max(0, parseInt(($('sd-coldcap') ? $('sd-coldcap').value : cfg.coldCapRounds) || '0', 10) || 0);
     cfg.maxSessionRounds = Math.max(0, parseInt(($('sd-maxrnd') ? $('sd-maxrnd').value : cfg.maxSessionRounds) || '0', 10) || 0);
     cfg.switchAfterStep = Math.max(0, parseInt($('sd-swstep').value || '0', 10) || 0);
@@ -2125,7 +2173,7 @@
     saveState();
   };
 
-  ['sd-base', 'sd-gmult', 'sd-mult', 'sd-steps', 'sd-t2steps', 'sd-tiers', 'sd-tmult', 'sd-low', 'sd-coldcap', 'sd-maxrnd', 'sd-swstep', 'sd-amult', 'sd-sidemode', 'sd-sideval', 'sd-dstep', 'sd-dpayout', 'sd-dmult', 'sd-flip', 'sd-brake', 'sd-jit', 'sd-trail', 'sd-rel', 'sd-rwait', 'sd-time', 'sd-int', 'sd-goal', 'sd-sl', 'sd-strat', 'sd-game', 'sd-room'].forEach((id) => {
+  ['sd-base', 'sd-gmult', 'sd-mult', 'sd-steps', 'sd-t2steps', 'sd-tiers', 'sd-tmult', 'sd-low', 'sd-lowloss', 'sd-coldcap', 'sd-maxrnd', 'sd-swstep', 'sd-amult', 'sd-sidemode', 'sd-sideval', 'sd-dstep', 'sd-dpayout', 'sd-dmult', 'sd-flip', 'sd-brake', 'sd-jit', 'sd-trail', 'sd-rel', 'sd-rwait', 'sd-time', 'sd-int', 'sd-goal', 'sd-sl', 'sd-strat', 'sd-game', 'sd-room'].forEach((id) => {
     const el = $(id);
     if (!el) return;
     el.addEventListener('change', syncInputs);
@@ -2142,6 +2190,7 @@
   }
   if ($('sd-step0-btn')) {
     $('sd-step0-btn').onclick = () => {
+      if (lowLossTriggerCount(cfg) > 0) return;
       cfg.enableStepZero = !(cfg.enableStepZero !== false);
       const minStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, sess.tier, cfg.enableTier2StepZero);
       if (!running && (sess.currentStep | 0) < minStep) sess.currentStep = minStep;
@@ -2153,6 +2202,7 @@
   }
   if ($('sd-t2step0-btn')) {
     $('sd-t2step0-btn').onclick = () => {
+      if (lowLossTriggerCount(cfg) > 0) return;
       cfg.enableTier2StepZero = !(cfg.enableTier2StepZero !== false);
       const minStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, sess.tier, cfg.enableTier2StepZero);
       if (!running && (sess.currentStep | 0) < minStep) sess.currentStep = minStep;
@@ -2296,7 +2346,7 @@
 
   function getNextBetStr() {
     ensureWaitBTriggerGate();
-    if (sess.waitingForB) {
+    if (sess.waitingForB || sess.waitingLowLoss) {
       return String(cfg.lowBet || '0.1').trim() || '0.1';
     }
     const effTier = isEffectiveTiered() ? sess.tier : 1;
@@ -2313,29 +2363,32 @@
     const rem = goal > 0 ? Math.max(0, goal - prog) : 0;
     const maxT = Math.max(1, cfg.maxTiers || 2);
     let deficitLine = '';
-    if (isTiered || sess.waitingForB || sess.winBrakeActive) {
+    if (isTiered || sess.waitingForB || sess.waitingLowLoss || sess.winBrakeActive) {
       const qAmt = computeStepStr(cfg, sess.currentStep, effTier);
       const actTag = cfg.strategy === 'dynamic_adaptive'
         ? 'Dynamic'
         : (cfg.strategy === 'wait_b_dynamic' ? 'WaitB-Dyn' : (cfg.strategy === 'wait_b_aa' ? 'Wait-AA' : 'Wait-B'));
       const remB = Math.max(1, Number(sess.scoutWinsRemaining) || 1);
       const tgtB = Math.max(remB, Number(sess.scoutWinsTarget) || 1);
-      const bLbl = tgtB > 1 ? `WAIT-BB(${tgtB - remB}/${tgtB})` : 'WAIT-B';
+      const llN = lowLossTriggerCount(cfg);
+      const bLbl = sess.waitingLowLoss
+        ? `LOW-L(${Number(sess.entryLowLossStreak) || 0}/${llN})`
+        : (tgtB > 1 ? `WAIT-BB(${tgtB - remB}/${tgtB})` : 'WAIT-B');
       const { r: gR } = soloWinStatsForGate();
       const gateTag = isWaitBTriggerWinGateBlocked()
         ? (gR < WAIT_B_TRIGGER_WARMUP_ROUNDS ? `(Warm ${gR}/${WAIT_B_TRIGGER_WARMUP_ROUNDS})` : '(W%<=70)')
         : '';
-      const wbTag = (isEffectiveScout() || sess.waitingForB)
-        ? (sess.waitingForB ? ` | ${bLbl}${gateTag} ${cfg.lowBet || '0.1'}→S${sess.currentStep}(${qAmt})` : ` | ${actTag}`)
+      const wbTag = (isEffectiveScout() || sess.waitingForB || sess.waitingLowLoss)
+        ? ((sess.waitingForB || sess.waitingLowLoss) ? ` | ${bLbl}${gateTag} ${cfg.lowBet || '0.1'}→S${sess.currentStep}(${qAmt})` : ` | ${actTag}`)
         : '';
       const brkTag = sess.winBrakeActive ? ' | BRAKE' : '';
-      const txtCol = sess.winBrakeActive ? '#fbbf24' : (sess.waitingForB ? '#34d399' : (sess.tier >= 2 ? '#fb923c' : '#94a3b8'));
+      const txtCol = sess.winBrakeActive ? '#fbbf24' : ((sess.waitingForB || sess.waitingLowLoss) ? '#34d399' : (sess.tier >= 2 ? '#fb923c' : '#94a3b8'));
       deficitLine = `<br><span style="color:${txtCol};font-weight:700;">${sess.tier >= 2 ? `TIER ${sess.tier}/${maxT}${syncOnline ? ` [UNIV ${syncDevs}d]` : ''} Deficit: ${formatNum(sess.recoveryDeficit, dec)}${wbTag}${brkTag}` : `Tier 1/${maxT}${syncOnline ? ` [UNIV ${syncDevs}d]` : ''} Loss: ${formatNum(sess.tierLossAccum, dec)} (Univ: ${formatNum(sess.recoveryDeficit, dec)})${wbTag}${brkTag}`}</span>`;
     }
     const pLabel = syncOnline ? `Univ(${syncDevs}d)` : 'Profit';
-    const bTop = (Number(sess.scoutWinsTarget) || 1) > 1 ? 'WAIT-BB' : 'WAIT-B';
-    const tag = isTiered ? ` (T${sess.tier}/${maxT}${sess.waitingForB ? ` ${bTop}` : ''})` : '';
-    const actPayout = effectivePayoutStr(cfg, sess.currentStep, Boolean(sess.waitingForB));
+    const bTop = sess.waitingLowLoss ? `LL ${Number(sess.entryLowLossStreak) || 0}/${lowLossTriggerCount(cfg)}` : ((Number(sess.scoutWinsTarget) || 1) > 1 ? 'WAIT-BB' : 'WAIT-B');
+    const tag = isTiered ? ` (T${sess.tier}/${maxT}${(sess.waitingForB || sess.waitingLowLoss) ? ` ${bTop}` : ''})` : '';
+    const actPayout = effectivePayoutStr(cfg, sess.currentStep, Boolean(sess.waitingForB || sess.waitingLowLoss));
     const payTag = (!isRouletteActive() && actPayout !== String(cfg.gameMult || '1.3944')) ? ` @${actPayout}x` : '';
     const sModeNow = normalizeSideMode(cfg.sideMode);
     let sideTag = '';
@@ -2404,6 +2457,7 @@
     sess.rDozens = null;
     sess.rLastDozens = null;
     sess.rScoutActive = false;
+    armLowLossEntry();
     saveState();
     render();
     $('sd-status').textContent = `Step reset to ${minStep} (Stats kept)`;
@@ -2417,7 +2471,7 @@
 
     const resetBal = findLiveBalanceStr() || '';
     Object.assign(sess, {
-      currentStep: minStep, tier: 1, waitingForB: false, scoutWinsRemaining: 0, scoutWinsTarget: 0, aaLossStreak: 0,
+      currentStep: minStep, tier: 1, waitingForB: false, waitingLowLoss: false, entryLowLossStreak: 0, scoutWinsRemaining: 0, scoutWinsTarget: 0, aaLossStreak: 0,
       rollingOutcomes: [], winBrakeActive: false, rollSide: 'over', sideRoundCount: 0, sideLastFlipActiveSec: 0, peakGoalProfit: 0, patTag: '',
       tierLossAccum: 0, recoveryDeficit: 0,
       rounds: 0, wins: 0, losses: 0, resets: 0, curLossStreak: 0, longestLossStreak: 0,
@@ -2885,21 +2939,21 @@
       }
 
       if (!isRouletteActive()) {
-        const targetMult = effectivePayoutStr(cfg, sess.currentStep, Boolean(sess.waitingForB));
+        const targetMult = effectivePayoutStr(cfg, sess.currentStep, Boolean(sess.waitingForB || sess.waitingLowLoss));
         const multInput = findMultiplierInput();
         if (multInput && (needsGameMult || String(multInput.value || '').trim() !== targetMult)) {
           setReactInput(multInput, targetMult);
           await bgSleep(80);
           needsGameMult = false;
         }
-        checkAndApplySideTimeFlip(currentActiveSec(), Boolean(sess.waitingForB));
+        checkAndApplySideTimeFlip(currentActiveSec(), Boolean(sess.waitingForB || sess.waitingLowLoss));
         const sModePre = normalizeSideMode(cfg.sideMode);
         if (sModePre !== 'off' || (parseInt(cfg.flipOnLosses || '0', 10) || 0) > 0) {
           await syncDiceRollSide(sess.rollSide === 'under' ? 'under' : 'over');
         }
       }
 
-      if (cfg.syncUrl && (cfg.isRecovery || (sess.tier >= 2 && hasOtherOnlinePeers() && !Boolean(sess.waitingForB)))) {
+      if (cfg.syncUrl && (cfg.isRecovery || (sess.tier >= 2 && hasOtherOnlinePeers() && !Boolean(sess.waitingForB || sess.waitingLowLoss)))) {
         const tPre = cfg.syncUrl.startsWith('https://') ? 2200 : 1200;
         $('sd-status').textContent = 'Checking LAN Universal Deficit...';
         const snapPre = await gmJson(buildSyncStateUrl(cfg.syncUrl), 'GET', null, tPre);
@@ -2919,7 +2973,9 @@
       roundInFlight = true;
       const gatedPre = ensureWaitBTriggerGate();
       const betStr = getNextBetStr();
-      if (gatedPre) {
+      if (sess.waitingLowLoss) {
+        $('sd-status').textContent = `Low-Loss ${Number(sess.entryLowLossStreak) || 0}/${lowLossTriggerCount(cfg)} — Low ${betStr} -> S1`;
+      } else if (gatedPre) {
         const st = soloWinStatsForGate();
         $('sd-status').textContent = st.r < WAIT_B_TRIGGER_WARMUP_ROUNDS
           ? `Warmup ${st.r}/${WAIT_B_TRIGGER_WARMUP_ROUNDS} (${st.pct}%) — Low ${betStr}`
@@ -2960,7 +3016,8 @@
       }
 
       noRollCount = 0;
-      const isScoutRound = Boolean(sess.waitingForB);
+      const isLowLossRound = Boolean(sess.waitingLowLoss);
+      const isScoutRound = Boolean(sess.waitingForB || isLowLossRound);
       const minStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, sess.tier, cfg.enableTier2StepZero);
       const played = isScoutRound ? minStep : Math.max(minStep, sess.currentStep | 0);
       const stake = parseFloat(betStr) || 0;
@@ -2972,7 +3029,25 @@
       let deficitDelta = 0;
       let hitMaxTierStop = false;
 
-      if (isScoutRound) {
+      if (isLowLossRound) {
+        const llN = lowLossTriggerCount(cfg);
+        if (llN <= 0) {
+          sess.waitingLowLoss = false;
+          sess.entryLowLossStreak = 0;
+        } else if (after.isWin) {
+          sess.entryLowLossStreak = 0;
+          $('sd-status').textContent = `Low WIN on ${betStr} — reset Low-Loss 0/${llN}`;
+        } else {
+          sess.entryLowLossStreak = (Number(sess.entryLowLossStreak) || 0) + 1;
+          if (sess.entryLowLossStreak >= llN) {
+            sess.waitingLowLoss = false;
+            $('sd-status').textContent = `Low-Loss ${sess.entryLowLossStreak}/${llN} hit! Firing Step 1...`;
+          } else {
+            $('sd-status').textContent = `Low-Loss ${sess.entryLowLossStreak}/${llN} — Low A on ${betStr}...`;
+          }
+        }
+        advanceSideOnRound(true);
+      } else if (isScoutRound) {
         // Low Bet (e.g. 0.1): excluded from Profit/Deficit; counts solo W/L only while wait_b_trigger warmup/<=70% gate is active
         commitActiveElapsed(false);
         const gateWasActive = isWaitBTriggerWinGateBlocked();
@@ -3053,6 +3128,7 @@
           else if (cfg.strategy === 'paroli') sess.currentStep = played >= cfg.maxSteps ? 1 : played + 1;
           else sess.currentStep = 1;
           if (!isTieredStrat(cfg.strategy) && cfg.isRecovery) deficitDelta = cleanFloat(-winProfit);
+          armLowLossEntry();
           ensureWaitBTriggerGate();
         } else {
           sess.losses += 1;
@@ -3069,6 +3145,7 @@
           if (cfg.strategy === 'paroli') sess.currentStep = 1;
           else if (isTieredStrat(cfg.strategy)) {
             const effMax = effectiveMaxSteps(cfg, sess.tier);
+            let tierTransitioned = false;
             if (sess.tier <= 1) {
               sess.tierLossAccum = cleanFloat(sess.tierLossAccum + stake);
               if (sess.recoveryDeficit > 0) {
@@ -3079,6 +3156,7 @@
                   sess.tierLossAccum = 0;
                   if (sess.tier >= maxTiers) hitMaxTierStop = true;
                   else sess.tier += 1;
+                  tierTransitioned = true;
                   sess.currentStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, sess.tier, cfg.enableTier2StepZero);
                 } else sess.currentStep = played + 1;
               } else if (played >= effMax) {
@@ -3088,6 +3166,7 @@
                 sess.tierLossAccum = 0;
                 if (sess.tier >= maxTiers) hitMaxTierStop = true;
                 else sess.tier += 1;
+                tierTransitioned = true;
                 sess.currentStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, sess.tier, cfg.enableTier2StepZero);
               } else sess.currentStep = played + 1;
             } else {
@@ -3096,11 +3175,18 @@
               if (played >= effMax) {
                 if (sess.tier >= maxTiers) hitMaxTierStop = true;
                 else sess.tier += 1;
+                tierTransitioned = true;
                 sess.currentStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, sess.tier, cfg.enableTier2StepZero);
               } else sess.currentStep = played + 1;
             }
             if (!hitMaxTierStop) {
-              armScout(requiredScoutAfterLoss());
+              if (tierTransitioned && lowLossTriggerCount(cfg) > 0) {
+                armLowLossEntry();
+              } else {
+                sess.entryLowLossStreak = 0;
+                sess.waitingLowLoss = false;
+                armScout(requiredScoutAfterLoss());
+              }
             }
           } else {
             sess.currentStep = played >= cfg.maxSteps ? 1 : played + 1;
