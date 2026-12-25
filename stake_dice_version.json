@@ -1,8 +1,8 @@
 {
-    "version":  "4.8.4",
-    "script_version":  "4.8.4",
-    "exe_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.8.4/StakeDiceOverlay.exe",
-    "script_url":  "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-    "sha256":  "a449b8c20a5c00d91bba6202225a1f103d2a9cef5527d55f046e7f60655c277d",
-    "notes":  "v4.8.4: Unified 50-spin Low warmup + Rolling 50 (Low+Real) \u003c=70% Gate for both LowL=0 and LowL\u003e0; preserves real-bet R/W/L when LowL\u003e0."
+    "version": "4.8.5",
+    "script_version": "4.8.5",
+    "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.8.5/StakeDiceOverlay.exe",
+    "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
+    "sha256": "7689d86f205b017a2c4fcdbc46e98e97bf7a1cffe4437bcdb9dcc4b685bcf2d3",
+    "notes": "v4.8.5: Reverted Roll50 back to Total Win% (Low+Real combined) for both LowL=0 and LowL>0; made Vertical & Horizontal Desktop Overlay fully responsive with scrollable controls."
 }
