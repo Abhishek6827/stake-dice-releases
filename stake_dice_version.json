@@ -1,8 +1,8 @@
 {
-    "version":  "4.8.3",
-    "script_version":  "4.8.3",
-    "exe_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.8.3/StakeDiceOverlay.exe",
+    "version":  "4.8.4",
+    "script_version":  "4.8.4",
+    "exe_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.8.4/StakeDiceOverlay.exe",
     "script_url":  "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-    "sha256":  "cd7557c626e51749827f21c6dc305a37e79786f73565273da0faf5777eca8383",
-    "notes":  "v4.8.3: Show live LowL progress (0/3, 1/3, 1/3B armed, 3/3-\u003eB final Wait-B, [LL:3]) across Overlay, Tampermonkey HUD, and Telegram trackers."
+    "sha256":  "a449b8c20a5c00d91bba6202225a1f103d2a9cef5527d55f046e7f60655c277d",
+    "notes":  "v4.8.4: Unified 50-spin Low warmup + Rolling 50 (Low+Real) \u003c=70% Gate for both LowL=0 and LowL\u003e0; preserves real-bet R/W/L when LowL\u003e0."
 }

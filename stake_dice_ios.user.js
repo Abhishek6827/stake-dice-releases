@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      4.8.3
+// @version      4.8.4
 // @description  Independent T2+ Step 0 toggle (T2S0: ON/OFF) + fix stale WARM/GATE<=70 Tracker status after warmup exits.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
@@ -22,7 +22,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '4.8.3';
+  const APP_VERSION = '4.8.4';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -522,7 +522,9 @@
     sess.scoutWinsRemaining = 1;
     sess.scoutWinsTarget = 1;
   }
-  sess.rollingOutcomes = [];
+  sess.rollingOutcomes = Array.isArray(sess.rollingOutcomes)
+    ? sess.rollingOutcomes.map((x) => (Number(x) ? 1 : 0)).slice(-ROLLING_WIN_WINDOW)
+    : [];
   sess.winBrakeActive = false;
   (() => {
     const minS = initialStepForStrategy(cfg.strategy, cfg.gameMode);
@@ -1576,6 +1578,7 @@
 
   const WAIT_B_TRIGGER_WIN_GATE_PCT = 70;
   const WAIT_B_TRIGGER_WARMUP_ROUNDS = 50;
+  const ROLLING_WIN_WINDOW = 50;
 
   function soloWinStatsForGate() {
     const r = Math.max(0, Number(sess.rounds) || 0);
@@ -1597,16 +1600,48 @@
     }
   }
 
+  function rollingWinStats() {
+    const arr = Array.isArray(sess.rollingOutcomes) ? sess.rollingOutcomes : [];
+    const cnt = arr.length;
+    if (cnt <= 0) return { cnt: 0, w: 0, pct: '0.0' };
+    let w = 0;
+    for (let i = 0; i < cnt; i++) if (arr[i]) w += 1;
+    return { cnt, w, pct: ((w * 100.0) / cnt).toFixed(1) };
+  }
+
+  function pushRollingOutcome(won) {
+    if (isRouletteActive()) return;
+    if (cfg.strategy !== 'wait_b_trigger' && cfg.strategy !== 'wait_b_dynamic') return;
+    if (!Array.isArray(sess.rollingOutcomes)) sess.rollingOutcomes = [];
+    sess.rollingOutcomes.push(won ? 1 : 0);
+    if (sess.rollingOutcomes.length > ROLLING_WIN_WINDOW) {
+      sess.rollingOutcomes = sess.rollingOutcomes.slice(-ROLLING_WIN_WINDOW);
+    }
+  }
+
   function isWaitBTriggerWinGateBlocked() {
-    if (lowLossTriggerCount(cfg) > 0) return false;
     if (isRouletteActive()) return false;
+    const llN = lowLossTriggerCount(cfg);
+    if (llN > 0) {
+      const st = rollingWinStats();
+      if (st.cnt < WAIT_B_TRIGGER_WARMUP_ROUNDS) return true;
+      return (st.w * 100) <= (WAIT_B_TRIGGER_WIN_GATE_PCT * st.cnt);
+    }
     if (cfg.strategy !== 'wait_b_trigger') return false;
     const { r, w } = soloWinStatsForGate();
     if (r < WAIT_B_TRIGGER_WARMUP_ROUNDS) return true;
+    const st = rollingWinStats();
+    if (st.cnt >= ROLLING_WIN_WINDOW) return (st.w * 100) <= (WAIT_B_TRIGGER_WIN_GATE_PCT * st.cnt);
     return (w * 100) <= (WAIT_B_TRIGGER_WIN_GATE_PCT * r);
   }
 
   function ensureWaitBTriggerGate() {
+    const blocked = isWaitBTriggerWinGateBlocked();
+    if (blocked) {
+      if (sess.waitingLowLoss) sess.waitingLowLoss = false;
+      if (!sess.waitingForB) armScout(1);
+      return true;
+    }
     const llN = lowLossTriggerCount(cfg);
     if (llN > 0) {
       if ((sess.currentStep | 0) <= 1 && !sess.waitingForB && !sess.waitingLowLoss && (Number(sess.entryLowLossStreak) || 0) < llN) {
@@ -1619,21 +1654,24 @@
       sess.entryLowLossStreak = 0;
       sess.entryLowConsecB = 0;
     }
-    const blocked = isWaitBTriggerWinGateBlocked();
-    if (blocked && !sess.waitingForB) {
-      armScout(1);
-    } else if (!blocked && (Number(sess.rounds) || 0) === 0 && sess.waitingForB) {
+    if ((Number(sess.rounds) || 0) === 0 && sess.waitingForB) {
       armScout(0);
     }
-    return blocked;
+    return false;
   }
 
   function checkWaitBCycleReload() {
     if (isRouletteActive() || cfg.strategy !== 'wait_b_trigger') return '';
     const { r, w } = soloWinStatsForGate();
+    const st = rollingWinStats();
     const cold = Math.max(0, parseInt(cfg.coldCapRounds || '0', 10) || 0);
-    if (cold > 0 && r === cold && (w * 100) <= (WAIT_B_TRIGGER_WIN_GATE_PCT * r)) {
-      return `Cold Cap ${cold} (Win% <= 70%: ${w}/${r}) — solo reset & reloading...`;
+    const coldLow = st.cnt >= ROLLING_WIN_WINDOW
+      ? (st.w * 100) <= (WAIT_B_TRIGGER_WIN_GATE_PCT * st.cnt)
+      : (w * 100) <= (WAIT_B_TRIGGER_WIN_GATE_PCT * r);
+    if (cold > 0 && r === cold && coldLow) {
+      return st.cnt >= ROLLING_WIN_WINDOW
+        ? `Cold Cap ${cold} (Roll50 <= 70%: ${st.w}/${st.cnt}) — solo reset & reloading...`
+        : `Cold Cap ${cold} (Win% <= 70%: ${w}/${r}) — solo reset & reloading...`;
     }
     const maxR = Math.max(0, parseInt(cfg.maxSessionRounds || '0', 10) || 0);
     if (maxR > 0 && r >= maxR) {
@@ -1643,14 +1681,16 @@
   }
 
   function isInWarmup() {
-    if (lowLossTriggerCount(cfg) > 0) return false;
-    if (isRouletteActive() || cfg.strategy !== 'wait_b_trigger') return false;
+    if (isRouletteActive()) return false;
+    if (lowLossTriggerCount(cfg) > 0) return rollingWinStats().cnt < WAIT_B_TRIGGER_WARMUP_ROUNDS;
+    if (cfg.strategy !== 'wait_b_trigger') return false;
     return (Number(sess.rounds) || 0) < WAIT_B_TRIGGER_WARMUP_ROUNDS;
   }
 
   function getLowLossInfo() {
     const n = lowLossTriggerCount(cfg);
     if (n <= 0) return '';
+    if (isInWarmup()) return `${rollingWinStats().cnt}/${WAIT_B_TRIGGER_WARMUP_ROUNDS}`;
     const cur = Math.max(0, Number(sess.entryLowLossStreak) || 0);
     if (sess.waitingLowLoss) {
       return (Number(sess.entryLowConsecB) || 0) >= 1 ? `${cur}/${n}B` : `${cur}/${n}`;
@@ -1662,14 +1702,15 @@
   }
 
   function getGateState() {
+    if (isWaitBTriggerWinGateBlocked()) {
+      return isInWarmup() ? 'warm' : 'gate';
+    }
     const n = lowLossTriggerCount(cfg);
     if (n > 0) {
       if (sess.waitingLowLoss) return 'lowl';
       if (sess.waitingForB && (sess.currentStep | 0) <= 1 && (Number(sess.entryLowLossStreak) || 0) >= n) return 'lowb';
-      return '';
     }
-    if (!isWaitBTriggerWinGateBlocked()) return '';
-    return isInWarmup() ? 'warm' : 'gate';
+    return '';
   }
 
   function resetSoloKeepDeficit() {
@@ -1703,8 +1744,7 @@
   }
 
   function updateRollingBrake(_won) {
-    // 50-round rolling brake removed; fixed Wait-BB step/tier thresholds control double-B gating directly
-    sess.rollingOutcomes = [];
+    // 50-round rolling brake removed; keep sess.rollingOutcomes intact for Rolling 50 Win% gate
     sess.winBrakeActive = false;
     return false;
   }
@@ -2044,13 +2084,14 @@
     $('sd-trk-list').innerHTML = sortedRows.map((r) => {
       const did = esc(r.device_name || r.device_id || 'dev') + (r.is_host ? ' [H]' : '') + (r.is_recovery ? ' [REC]' : '');
       const rnds = Number(r.rounds) || 0;
+      const warmProg = r.gate_state === 'warm' && String(r.ll_info || '').trim() ? esc(String(r.ll_info).trim()) : `${rnds}/50`;
       const gsR = String(r.gate_state || '').toLowerCase();
       const llRaw = String(r.ll_info || '').trim();
       const llDisp = esc(llRaw.replace('->B', '→B'));
       let stLbl = 'STOP';
       let stCol = '#f87171';
       if (!r.online) { stLbl = 'OFF'; stCol = '#64748b'; }
-      else if (r.running && gsR === 'warm') { stLbl = `WARM ${rnds}/50`; stCol = '#38bdf8'; }
+      else if (r.running && gsR === 'warm') { stLbl = `WARM ${warmProg}`; stCol = '#38bdf8'; }
       else if (r.running && gsR === 'gate') { stLbl = 'GATE<=70'; stCol = '#fbbf24'; }
       else if (r.running && gsR === 'lowl') { stLbl = llDisp ? `LOW-L ${llDisp}` : 'LOW-L'; stCol = '#facc15'; }
       else if (r.running && gsR === 'lowb') { stLbl = llDisp ? `LL ${llDisp}` : 'LL→B'; stCol = '#2dd4bf'; }
@@ -2403,9 +2444,10 @@
       const bLbl = sess.waitingLowLoss
         ? `LOW-L(${Number(sess.entryLowLossStreak) || 0}/${llN})`
         : (tgtB > 1 ? `WAIT-BB(${tgtB - remB}/${tgtB})` : 'WAIT-B');
-      const { r: gR } = soloWinStatsForGate();
+      const r50 = rollingWinStats();
+      const gR = lowLossTriggerCount(cfg) > 0 ? r50.cnt : soloWinStatsForGate().r;
       const gateTag = isWaitBTriggerWinGateBlocked()
-        ? (gR < WAIT_B_TRIGGER_WARMUP_ROUNDS ? `(Warm ${gR}/${WAIT_B_TRIGGER_WARMUP_ROUNDS})` : '(W%<=70)')
+        ? (isInWarmup() ? `(Warm ${gR}/${WAIT_B_TRIGGER_WARMUP_ROUNDS})` : `(R50 ${r50.pct}%<=70)`)
         : '';
       const wbTag = (isEffectiveScout() || sess.waitingForB || sess.waitingLowLoss)
         ? ((sess.waitingForB || sess.waitingLowLoss) ? ` | ${bLbl}${gateTag} ${cfg.lowBet || '0.1'}→S${sess.currentStep}(${qAmt})` : ` | ${actTag}`)
@@ -2441,9 +2483,12 @@
     const tLim = timerLimitSec();
     const tLabel = tLim > 0 ? ` | Tmr: ${formatDuration(Math.min(tLim, timerElapsedSec(curAct, running ? null : cfg.maxRunMinutes)))}/${formatDuration(tLim)}` : '';
     const effMaxSteps = effectiveMaxSteps(cfg, effTier);
+    const rollTag = (!isRouletteActive() && (cfg.strategy === 'wait_b_trigger' || cfg.strategy === 'wait_b_dynamic') && rollingWinStats().cnt > 0)
+      ? ` | R50:${rollingWinStats().pct}%`
+      : '';
     const nextStatsHtml =
       `Step: ${sess.currentStep}/${effMaxSteps}${tag}${payTag}${sideTag}${rTag} | Next: ${nextBet}<br>` +
-      `R:${sess.rounds} W:${sess.wins} L:${sess.losses} | MaxLoss:${sess.longestLossStreak} (Cur:${sess.curLossStreak})<br>` +
+      `R:${sess.rounds} W:${sess.wins} L:${sess.losses}${rollTag} | MaxLoss:${sess.longestLossStreak} (Cur:${sess.curLossStreak})<br>` +
       `Active: ${formatDuration(curAct)}${tLabel} | ${pLabel}: ${sess.sessionProfit >= 0 ? '+' : ''}${formatNum(sess.sessionProfit, dec)}<br>` +
       `Goal Rem: ${goal > 0 ? formatNum(rem, dec) : 'Off'}${deficitLine}`;
     if (nextStatsHtml !== lastStatsHtml) {
@@ -3006,9 +3051,12 @@
         $('sd-status').textContent = `Low-Loss ${Number(sess.entryLowLossStreak) || 0}/${lowLossTriggerCount(cfg)} — Low ${betStr} -> S1`;
       } else if (gatedPre) {
         const st = soloWinStatsForGate();
-        $('sd-status').textContent = st.r < WAIT_B_TRIGGER_WARMUP_ROUNDS
-          ? `Warmup ${st.r}/${WAIT_B_TRIGGER_WARMUP_ROUNDS} (${st.pct}%) — Low ${betStr}`
-          : `Win% ${st.pct}% <= 70% (${st.w}/${st.r}) — Low ${betStr} -> S${sess.currentStep}`;
+        const r50 = rollingWinStats();
+        const wCur = lowLossTriggerCount(cfg) > 0 ? r50.cnt : st.r;
+        const wPct = lowLossTriggerCount(cfg) > 0 ? r50.pct : st.pct;
+        $('sd-status').textContent = isInWarmup()
+          ? `Warmup ${wCur}/${WAIT_B_TRIGGER_WARMUP_ROUNDS} (${wPct}%) — Low ${betStr}`
+          : `Roll50 ${r50.pct}% <= 70% (${r50.w}/${r50.cnt}) — Low ${betStr} -> S${sess.currentStep}`;
       }
       setReactInput(input, betStr);
       await bgSleep(70);
@@ -3059,6 +3107,7 @@
       let hitMaxTierStop = false;
 
       if (isLowLossRound) {
+        pushRollingOutcome(after.isWin);
         const llN = lowLossTriggerCount(cfg);
         if (llN <= 0) {
           sess.waitingLowLoss = false;
@@ -3088,11 +3137,13 @@
           sess.entryLowConsecB = 0;
         }
         advanceSideOnRound(true);
+        ensureWaitBTriggerGate();
       } else if (isScoutRound) {
-        // Low Bet (e.g. 0.1): excluded from Profit/Deficit; counts solo W/L only while wait_b_trigger warmup/<=70% gate is active
+        // Low Bet (e.g. 0.1): excluded from Profit/Deficit; counts solo W/L only while wait_b_trigger warmup/<=70% gate is active (when LowL==0)
         commitActiveElapsed(false);
         const gateWasActive = isWaitBTriggerWinGateBlocked();
-        if (gateWasActive) {
+        pushRollingOutcome(after.isWin);
+        if (gateWasActive && lowLossTriggerCount(cfg) <= 0) {
           sess.rounds += 1;
           sess.localRounds = (Number(sess.localRounds) || 0) + 1;
           if (after.isWin) {
@@ -3109,13 +3160,19 @@
             if (isWaitBTriggerWinGateBlocked()) {
               armScout(1);
               const st = soloWinStatsForGate();
-              $('sd-status').textContent = st.r < WAIT_B_TRIGGER_WARMUP_ROUNDS
-                ? `Warmup ${st.r}/${WAIT_B_TRIGGER_WARMUP_ROUNDS} (${st.pct}%) — Low B on ${betStr}...`
-                : `Win% ${st.pct}% <= 70% (${st.w}/${st.r}) — B on ${betStr}, waiting >70%...`;
+              const r50 = rollingWinStats();
+              const wCur = lowLossTriggerCount(cfg) > 0 ? r50.cnt : st.r;
+              const wPct = lowLossTriggerCount(cfg) > 0 ? r50.pct : st.pct;
+              $('sd-status').textContent = isInWarmup()
+                ? `Warmup ${wCur}/${WAIT_B_TRIGGER_WARMUP_ROUNDS} (${wPct}%) — Low B on ${betStr}...`
+                : `Roll50 ${r50.pct}% <= 70% (${r50.w}/${r50.cnt}) — B on ${betStr}, waiting >70%...`;
             } else {
               armScout(0);
               sess.aaLossStreak = 0;
-              $('sd-status').textContent = `B (WIN) on ${betStr}! Firing Step ${sess.currentStep}...`;
+              ensureWaitBTriggerGate();
+              $('sd-status').textContent = sess.waitingLowLoss
+                ? `Roll50 > 70%! Resuming Low-Loss ${Number(sess.entryLowLossStreak) || 0}/${lowLossTriggerCount(cfg)}...`
+                : `B (WIN) on ${betStr}! Firing Step ${sess.currentStep}...`;
             }
           } else {
             $('sd-status').textContent = `Scout B 1/${sess.scoutWinsTarget || 2} WIN — waiting next B...`;
@@ -3124,15 +3181,19 @@
           sess.scoutWinsRemaining = Math.max(1, Number(sess.scoutWinsTarget) || 1);
           if (isWaitBTriggerWinGateBlocked()) {
             const st = soloWinStatsForGate();
-            $('sd-status').textContent = st.r < WAIT_B_TRIGGER_WARMUP_ROUNDS
-              ? `Warmup ${st.r}/${WAIT_B_TRIGGER_WARMUP_ROUNDS} (${st.pct}%) — Low A on ${betStr}...`
-              : `Win% ${st.pct}% <= 70% (${st.w}/${st.r}) — Low A on ${betStr}...`;
+            const r50 = rollingWinStats();
+            const wCur = lowLossTriggerCount(cfg) > 0 ? r50.cnt : st.r;
+            const wPct = lowLossTriggerCount(cfg) > 0 ? r50.pct : st.pct;
+            $('sd-status').textContent = isInWarmup()
+              ? `Warmup ${wCur}/${WAIT_B_TRIGGER_WARMUP_ROUNDS} (${wPct}%) — Low A on ${betStr}...`
+              : `Roll50 ${r50.pct}% <= 70% (${r50.w}/${r50.cnt}) — Low A on ${betStr}...`;
           } else {
             $('sd-status').textContent = `Scout A on ${betStr} — resetting Wait-${(sess.scoutWinsTarget || 1) > 1 ? 'BB' : 'B'}`;
           }
         }
         advanceSideOnRound(true);
       } else {
+        pushRollingOutcome(after.isWin);
         updateRollingBrake(after.isWin);
         sess.rounds += 1;
         sess.localRounds = (Number(sess.localRounds) || 0) + 1;
