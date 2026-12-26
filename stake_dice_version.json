@@ -1,8 +1,8 @@
 {
-    "version": "4.8.5",
-    "script_version": "4.8.5",
-    "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.8.5/StakeDiceOverlay.exe",
+    "version": "4.9.0",
+    "script_version": "4.9.0",
+    "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.9.0/StakeDiceOverlay.exe",
     "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-    "sha256": "7689d86f205b017a2c4fcdbc46e98e97bf7a1cffe4437bcdb9dcc4b685bcf2d3",
-    "notes": "v4.8.5: Reverted Roll50 back to Total Win% (Low+Real combined) for both LowL=0 and LowL>0; made Vertical & Horizontal Desktop Overlay fully responsive with scrollable controls."
+    "sha256": "9ed4701e413be6789ddf96a1c88c431ef17926bcc1bbd20e56e9f7761bf4a588",
+    "notes": "v4.9.0: Multi-device Tier 1 deficit stops only that hitter into WAIT-D while clean peers & Recovery shift to Tier 2 (unfinished Tier 1 devices finish streak first)."
 }
