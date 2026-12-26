@@ -1,7 +1,7 @@
 {
   "version": "4.9.3",
-  "script_version": "4.9.2",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.9.2/StakeDiceOverlay.exe",
+  "script_version": "4.9.3",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.9.3/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
   "sha256": "12533d8df157ebf601e46c1d22a0cbb5b2095cb2d45f2dc0306cc93838dd251a",
   "notes": "v4.9.3: Fix Tier 2 LowL/Wait-B peers immediately dropping back to Tier 1 S0 when Universal Deficit clears to 0.",
