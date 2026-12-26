@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      4.9.1
+// @version      4.9.2
 // @description  Independent T2+ Step 0 toggle (T2S0: ON/OFF) + fix stale WARM/GATE<=70 Tracker status after warmup exits.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
@@ -22,7 +22,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '4.9.1';
+  const APP_VERSION = '4.9.2';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -181,6 +181,7 @@
     enableStepZero: true,
     enableTier2StepZero: true,
     lowLossTrigger: 0,
+    tier2LowLossOnly: false,
     coldCapRounds: 0,
     maxSessionRounds: 0,
     switchAfterStep: 0,
@@ -236,14 +237,17 @@
   function hasStepZeroRepeat(s) {
     return s === 'wait_b_trigger' || s === 'wait_b_dynamic';
   }
-  function lowLossTriggerCount(c = cfg) {
+  function lowLossTriggerCount(c = cfg, tier = null) {
     if (normalizeGameMode(c.gameMode) === 'roulette' || !hasStepZeroRepeat(c.strategy)) return 0;
     const n = Math.max(0, parseInt(c.lowLossTrigger || '0', 10) || 0);
-    return n > 0 ? n : 0;
+    if (n <= 0) return 0;
+    if (tier !== null && tier !== undefined && Boolean(c.tier2LowLossOnly) && (Number(tier) || 1) < 2) return 0;
+    return n;
   }
-  function initialStepForStrategy(s, gm = cfg.gameMode, step0On = cfg.enableStepZero, tier = 1, t2Step0On = cfg.enableTier2StepZero, lowLossTrig = cfg.lowLossTrigger) {
+  function initialStepForStrategy(s, gm = cfg.gameMode, step0On = cfg.enableStepZero, tier = 1, t2Step0On = cfg.enableTier2StepZero, lowLossTrig = cfg.lowLossTrigger, t2LowLossOnly = cfg.tier2LowLossOnly) {
     if (normalizeGameMode(gm) === 'roulette' || !hasStepZeroRepeat(s)) return 1;
-    if ((parseInt(lowLossTrig || '0', 10) || 0) > 0) return 1;
+    const llActiveForTier = (parseInt(lowLossTrig || '0', 10) || 0) > 0 && (!Boolean(t2LowLossOnly) || (Number(tier) || 1) >= 2);
+    if (llActiveForTier) return 1;
     if ((Number(tier) || 1) >= 2) return t2Step0On !== false ? 0 : 1;
     return step0On !== false ? 0 : 1;
   }
@@ -378,6 +382,7 @@
       enableStepZero: RESET_DEFAULTS.enableStepZero,
       enableTier2StepZero: RESET_DEFAULTS.enableTier2StepZero,
       lowLossTrigger: RESET_DEFAULTS.lowLossTrigger,
+      tier2LowLossOnly: RESET_DEFAULTS.tier2LowLossOnly,
       coldCapRounds: RESET_DEFAULTS.coldCapRounds,
       maxSessionRounds: RESET_DEFAULTS.maxSessionRounds,
       switchAfterStep: RESET_DEFAULTS.switchAfterStep,
@@ -1040,9 +1045,10 @@
           </label>
           <button id="sd-step0-btn" type="button" title="Toggle Tier 1 Step 0 base repeat (ON: 0->1->2, OFF: 1->2->3)" style="display:${(!isRouletteActive() && hasStepZeroRepeat(cfg.strategy)) ? 'inline-block' : 'none'};background:${cfg.enableStepZero !== false ? '#0f766e' : '#1e293b'};color:${cfg.enableStepZero !== false ? '#ccfbf1' : '#94a3b8'};border:1px solid #475569;padding:3px 6px;border-radius:4px;font-weight:700;cursor:pointer;">S0: ${cfg.enableStepZero !== false ? 'ON' : 'OFF'}</button>
           <button id="sd-t2step0-btn" type="button" title="Toggle Tier 2+ Step 0 base repeat (ON: 0->1->2, OFF: 1->2->3)" style="display:${(!isRouletteActive() && hasStepZeroRepeat(cfg.strategy)) ? 'inline-block' : 'none'};background:${cfg.enableTier2StepZero !== false ? '#0f766e' : '#1e293b'};color:${cfg.enableTier2StepZero !== false ? '#ccfbf1' : '#94a3b8'};border:1px solid #475569;padding:3px 6px;border-radius:4px;font-weight:700;cursor:pointer;">T2S0: ${cfg.enableTier2StepZero !== false ? 'ON' : 'OFF'}</button>
-          <label id="sd-lowloss-wrap" title="Wait-B Low-Loss trigger (B->A = +1 loss, e.g. ABA=1 ABAABA=2; BB resets to 0; then Wait-B before Step 1). 0=Off; >0 disables S0, T2S0 & warmup" style="display:${(!isRouletteActive() && hasStepZeroRepeat(cfg.strategy)) ? 'flex' : 'none'};align-items:center;gap:2px;color:#fbbf24;font-weight:700;">
+          <label id="sd-lowloss-wrap" title="Wait-B Low-Loss trigger (B->A = +1 loss, e.g. ABA=1 ABAABA=2; BB resets to 0; then Wait-B before Step 1). 0=Off" style="display:${(!isRouletteActive() && hasStepZeroRepeat(cfg.strategy)) ? 'flex' : 'none'};align-items:center;gap:2px;color:#fbbf24;font-weight:700;">
             LowL <input id="sd-lowloss" value="${cfg.lowLossTrigger || 0}" style="width:28px;background:#1e293b;color:#fbbf24;border:0;padding:3px;border-radius:4px;text-align:center;">
           </label>
+          <button id="sd-t2ll-btn" type="button" title="Tier 2 Only LowL (ON: Tier 1 runs regular S0/Wait-B; LowL triggers on Tier 2+ only)" style="display:${(!isRouletteActive() && hasStepZeroRepeat(cfg.strategy)) ? 'inline-block' : 'none'};background:${cfg.tier2LowLossOnly ? '#b45309' : '#1e293b'};color:${cfg.tier2LowLossOnly ? '#fef3c7' : '#94a3b8'};border:1px solid #475569;padding:3px 6px;border-radius:4px;font-weight:700;cursor:pointer;">T2LL: ${cfg.tier2LowLossOnly ? 'ON' : 'OFF'}</button>
         </div>
         <div id="sd-side-wrap" style="display:${isRouletteActive() ? 'none' : 'flex'};gap:4px;margin-top:4px;align-items:center;">
           <select id="sd-sidemode" title="Mutual Exclusive Over/Under Mode (Off / Rounds / Mins)" style="flex:1;background:#1e293b;color:#c084fc;border:1px solid #334155;border-radius:4px;padding:3px;font-weight:700;">
@@ -1292,12 +1298,14 @@
     if ($('sd-low-wrap')) $('sd-low-wrap').style.display = isEffectiveScout() ? 'flex' : 'none';
     const showS0 = !isRlt && hasStepZeroRepeat(cfg.strategy);
     const llActive = lowLossTriggerCount(cfg) > 0;
+    const t2llOnly = Boolean(cfg.tier2LowLossOnly);
+    const s0Disabled = llActive && !t2llOnly;
     if ($('sd-step0-btn')) {
       $('sd-step0-btn').style.display = showS0 ? 'inline-block' : 'none';
-      const s0On = !llActive && cfg.enableStepZero !== false;
-      $('sd-step0-btn').disabled = llActive;
-      $('sd-step0-btn').style.opacity = llActive ? '0.45' : '1';
-      $('sd-step0-btn').style.cursor = llActive ? 'not-allowed' : 'pointer';
+      const s0On = !s0Disabled && cfg.enableStepZero !== false;
+      $('sd-step0-btn').disabled = s0Disabled;
+      $('sd-step0-btn').style.opacity = s0Disabled ? '0.45' : '1';
+      $('sd-step0-btn').style.cursor = s0Disabled ? 'not-allowed' : 'pointer';
       $('sd-step0-btn').textContent = `S0: ${s0On ? 'ON' : 'OFF'}`;
       $('sd-step0-btn').style.background = s0On ? '#0f766e' : '#1e293b';
       $('sd-step0-btn').style.color = s0On ? '#ccfbf1' : '#94a3b8';
@@ -1313,6 +1321,12 @@
       $('sd-t2step0-btn').style.color = t2On ? '#ccfbf1' : '#94a3b8';
     }
     if ($('sd-lowloss-wrap')) $('sd-lowloss-wrap').style.display = showS0 ? 'flex' : 'none';
+    if ($('sd-t2ll-btn')) {
+      $('sd-t2ll-btn').style.display = showS0 ? 'inline-block' : 'none';
+      $('sd-t2ll-btn').textContent = `T2LL: ${t2llOnly ? 'ON' : 'OFF'}`;
+      $('sd-t2ll-btn').style.background = t2llOnly ? '#b45309' : '#1e293b';
+      $('sd-t2ll-btn').style.color = t2llOnly ? '#fef3c7' : '#94a3b8';
+    }
   }
 
   function clearGuardsAndSplit() {
@@ -1342,6 +1356,7 @@
     if (hc.enable_step_zero !== undefined) { cfg.enableStepZero = Boolean(hc.enable_step_zero); }
     if (hc.enable_tier2_step_zero !== undefined) { cfg.enableTier2StepZero = Boolean(hc.enable_tier2_step_zero); }
     if (hc.low_loss_trigger !== undefined) { cfg.lowLossTrigger = Math.max(0, Math.min(50, parseInt(hc.low_loss_trigger, 10) || 0)); if ($('sd-lowloss')) $('sd-lowloss').value = String(cfg.lowLossTrigger); }
+    if (hc.tier2_low_loss_only !== undefined) { cfg.tier2LowLossOnly = Boolean(hc.tier2_low_loss_only); }
     if (hc.max_tiers !== undefined) { cfg.maxTiers = Math.max(1, parseInt(hc.max_tiers, 10) || 2); $('sd-tiers').value = String(cfg.maxTiers); }
     if (hc.tier_multiplier !== undefined) { cfg.tierMult = String(hc.tier_multiplier || '').trim(); $('sd-tmult').value = cfg.tierMult; }
     if (hc.low_bet !== undefined) { cfg.lowBet = String(hc.low_bet); $('sd-low').value = cfg.lowBet; }
@@ -1617,7 +1632,7 @@
   }
 
   function armLowLossEntry() {
-    const n = lowLossTriggerCount(cfg);
+    const n = lowLossTriggerCount(cfg, sess.tier);
     sess.entryLowLossStreak = 0;
     sess.entryLowConsecB = 0;
     if (n > 0) {
@@ -1630,7 +1645,7 @@
 
   function isWaitBTriggerWinGateBlocked() {
     if (isRouletteActive()) return false;
-    if (cfg.strategy !== 'wait_b_trigger') return false;
+    if (cfg.strategy !== 'wait_b_trigger' && lowLossTriggerCount(cfg, sess.tier) <= 0) return false;
     const { r, w } = soloWinStatsForGate();
     if (r < WAIT_B_TRIGGER_WARMUP_ROUNDS) return true;
     return (w * 100) <= (WAIT_B_TRIGGER_WIN_GATE_PCT * r);
@@ -1643,7 +1658,7 @@
       if (!sess.waitingForB) armScout(1);
       return true;
     }
-    const llN = lowLossTriggerCount(cfg);
+    const llN = lowLossTriggerCount(cfg, sess.tier);
     if (llN > 0) {
       if ((sess.currentStep | 0) <= 1 && !sess.waitingForB && !sess.waitingLowLoss && (Number(sess.entryLowLossStreak) || 0) < llN) {
         armLowLossEntry();
@@ -1676,13 +1691,15 @@
   }
 
   function isInWarmup() {
-    if (isRouletteActive() || cfg.strategy !== 'wait_b_trigger') return false;
+    if (isRouletteActive()) return false;
+    if (cfg.strategy !== 'wait_b_trigger' && lowLossTriggerCount(cfg, sess.tier) <= 0) return false;
     return (Number(sess.rounds) || 0) < WAIT_B_TRIGGER_WARMUP_ROUNDS;
   }
 
   function getLowLossInfo() {
-    const n = lowLossTriggerCount(cfg);
+    const n = lowLossTriggerCount(cfg, sess.tier);
     if (n <= 0) return '';
+    if (isInWarmup()) return `${Number(sess.rounds) || 0}/${WAIT_B_TRIGGER_WARMUP_ROUNDS}`;
     const cur = Math.max(0, Number(sess.entryLowLossStreak) || 0);
     if (sess.waitingLowLoss) {
       return (Number(sess.entryLowConsecB) || 0) >= 1 ? `${cur}/${n}B` : `${cur}/${n}`;
@@ -1697,7 +1714,7 @@
     if (isWaitBTriggerWinGateBlocked()) {
       return isInWarmup() ? 'warm' : 'gate';
     }
-    const n = lowLossTriggerCount(cfg);
+    const n = lowLossTriggerCount(cfg, sess.tier);
     if (n > 0) {
       if (sess.waitingLowLoss) return 'lowl';
       if (sess.waitingForB && (sess.currentStep | 0) <= 1 && (Number(sess.entryLowLossStreak) || 0) >= n) return 'lowb';
@@ -1843,7 +1860,7 @@
     sess.currentStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, 2, cfg.enableTier2StepZero);
     sess.aaLossStreak = 0;
     if (!isRouletteActive()) {
-      if (lowLossTriggerCount(cfg) > 0) {
+      if (lowLossTriggerCount(cfg, sess.tier) > 0) {
         if (!sess.waitingLowLoss && !sess.waitingForB) armLowLossEntry();
       } else {
         sess.entryLowLossStreak = 0;
@@ -2278,11 +2295,11 @@
   }
   if ($('sd-step0-btn')) {
     $('sd-step0-btn').onclick = () => {
-      if (lowLossTriggerCount(cfg) > 0) return;
+      if (lowLossTriggerCount(cfg, 1) > 0) return;
       cfg.enableStepZero = !(cfg.enableStepZero !== false);
       const minStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, sess.tier, cfg.enableTier2StepZero);
       if (!running && (sess.currentStep | 0) < minStep) sess.currentStep = minStep;
-      else if (!running && sess.rounds === 0 && !sess.waitingForB) sess.currentStep = minStep;
+      else if (!running && sess.rounds === 0 && !sess.waitingForB && !sess.waitingLowLoss) sess.currentStep = minStep;
       applyGameModeVisibility();
       saveState();
       render();
@@ -2290,10 +2307,24 @@
   }
   if ($('sd-t2step0-btn')) {
     $('sd-t2step0-btn').onclick = () => {
-      if (lowLossTriggerCount(cfg) > 0) return;
+      if (lowLossTriggerCount(cfg, 2) > 0) return;
       cfg.enableTier2StepZero = !(cfg.enableTier2StepZero !== false);
       const minStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, sess.tier, cfg.enableTier2StepZero);
       if (!running && (sess.currentStep | 0) < minStep) sess.currentStep = minStep;
+      else if (!running && sess.rounds === 0 && !sess.waitingForB && !sess.waitingLowLoss) sess.currentStep = minStep;
+      applyGameModeVisibility();
+      saveState();
+      render();
+    };
+  }
+  if ($('sd-t2ll-btn')) {
+    $('sd-t2ll-btn').onclick = () => {
+      cfg.tier2LowLossOnly = !Boolean(cfg.tier2LowLossOnly);
+      ensureWaitBTriggerGate();
+      const minStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, sess.tier, cfg.enableTier2StepZero);
+      if (!running && ((sess.currentStep | 0) < minStep || (sess.rounds === 0 && !sess.waitingForB && !sess.waitingLowLoss))) {
+        sess.currentStep = minStep;
+      }
       applyGameModeVisibility();
       saveState();
       render();
@@ -2458,7 +2489,7 @@
         : (cfg.strategy === 'wait_b_dynamic' ? 'WaitB-Dyn' : (cfg.strategy === 'wait_b_aa' ? 'Wait-AA' : 'Wait-B'));
       const remB = Math.max(1, Number(sess.scoutWinsRemaining) || 1);
       const tgtB = Math.max(remB, Number(sess.scoutWinsTarget) || 1);
-      const llN = lowLossTriggerCount(cfg);
+      const llN = lowLossTriggerCount(cfg, sess.tier);
       const bLbl = sess.waitingLowLoss
         ? `LOW-L(${Number(sess.entryLowLossStreak) || 0}/${llN})`
         : (tgtB > 1 ? `WAIT-BB(${tgtB - remB}/${tgtB})` : 'WAIT-B');
@@ -2474,7 +2505,7 @@
       deficitLine = `<br><span style="color:${txtCol};font-weight:700;">${sess.tier >= 2 ? `TIER ${sess.tier}/${maxT}${syncOnline ? ` [UNIV ${syncDevs}d]` : ''} Deficit: ${formatNum(sess.recoveryDeficit, dec)}${wbTag}${brkTag}` : `Tier 1/${maxT}${syncOnline ? ` [UNIV ${syncDevs}d]` : ''} Loss: ${formatNum(sess.tierLossAccum, dec)} (Univ: ${formatNum(sess.recoveryDeficit, dec)})${wbTag}${brkTag}`}</span>`;
     }
     const pLabel = syncOnline ? `Univ(${syncDevs}d)` : 'Profit';
-    const bTop = sess.waitingLowLoss ? `LL ${Number(sess.entryLowLossStreak) || 0}/${lowLossTriggerCount(cfg)}` : ((Number(sess.scoutWinsTarget) || 1) > 1 ? 'WAIT-BB' : 'WAIT-B');
+    const bTop = sess.waitingLowLoss ? `LL ${Number(sess.entryLowLossStreak) || 0}/${lowLossTriggerCount(cfg, sess.tier)}` : ((Number(sess.scoutWinsTarget) || 1) > 1 ? 'WAIT-BB' : 'WAIT-B');
     const tag = isTiered ? ` (T${sess.tier}/${maxT}${(sess.waitingForB || sess.waitingLowLoss) ? ` ${bTop}` : ''})` : '';
     const actPayout = effectivePayoutStr(cfg, sess.currentStep, Boolean(sess.waitingForB || sess.waitingLowLoss));
     const payTag = (!isRouletteActive() && actPayout !== String(cfg.gameMult || '1.3944')) ? ` @${actPayout}x` : '';
@@ -3074,7 +3105,7 @@
       const gatedPre = ensureWaitBTriggerGate();
       const betStr = getNextBetStr();
       if (sess.waitingLowLoss) {
-        $('sd-status').textContent = `Low-Loss ${Number(sess.entryLowLossStreak) || 0}/${lowLossTriggerCount(cfg)} — Low ${betStr} -> S1`;
+        $('sd-status').textContent = `Low-Loss ${Number(sess.entryLowLossStreak) || 0}/${lowLossTriggerCount(cfg, sess.tier)} — Low ${betStr} -> S1`;
       } else if (gatedPre) {
         const st = soloWinStatsForGate();
         $('sd-status').textContent = st.r < WAIT_B_TRIGGER_WARMUP_ROUNDS
@@ -3130,7 +3161,7 @@
       let hitMaxTierStop = false;
 
       if (isLowLossRound) {
-        const llN = lowLossTriggerCount(cfg);
+        const llN = lowLossTriggerCount(cfg, sess.tier);
         sess.rounds += 1;
         sess.localRounds = (Number(sess.localRounds) || 0) + 1;
         if (after.isWin) {
@@ -3198,7 +3229,7 @@
               sess.aaLossStreak = 0;
               ensureWaitBTriggerGate();
               $('sd-status').textContent = sess.waitingLowLoss
-                ? `Win% > 70%! Resuming Low-Loss ${Number(sess.entryLowLossStreak) || 0}/${lowLossTriggerCount(cfg)}...`
+                ? `Win% > 70%! Resuming Low-Loss ${Number(sess.entryLowLossStreak) || 0}/${lowLossTriggerCount(cfg, sess.tier)}...`
                 : `B (WIN) on ${betStr}! Firing Step ${sess.currentStep}...`;
             }
           } else {
@@ -3320,7 +3351,7 @@
               } else sess.currentStep = played + 1;
             }
             if (!hitMaxTierStop) {
-              if (tierTransitioned && lowLossTriggerCount(cfg) > 0) {
+              if (tierTransitioned && lowLossTriggerCount(cfg, sess.tier) > 0) {
                 armLowLossEntry();
               } else {
                 sess.entryLowLossStreak = 0;
