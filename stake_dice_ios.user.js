@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      4.9.2
-// @description  Independent T2+ Step 0 toggle (T2S0: ON/OFF) + fix stale WARM/GATE<=70 Tracker status after warmup exits.
+// @version      4.9.3
+// @description  Fix Tier 2 LowL/Wait-B peers immediately dropping back to Tier 1 S0 when Universal Deficit clears to 0 + T2LL toggle.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
 // @run-at       document-idle
@@ -22,7 +22,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '4.9.2';
+  const APP_VERSION = '4.9.3';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -2711,9 +2711,21 @@
           $('sd-status').textContent = 'Loss covered on LAN! Back to Tier 1.';
         }
       }
-      if (cfg.syncUrl && latestSnap && latestSnap.ok && (sess.tier | 0) === 1 && (parseFloat(latestSnap.universal_deficit) || 0) > 0) {
+      const snapDefR = latestSnap && latestSnap.ok ? (parseFloat(latestSnap.universal_deficit) || 0) : 0;
+      if (
+        cfg.syncUrl && latestSnap && latestSnap.ok && (
+          ((sess.tier | 0) === 1 && snapDefR > 0) ||
+          ((sess.tier | 0) >= 2 && snapDefR <= 0)
+        )
+      ) {
+        const oldTR = sess.tier;
         applyUniversalSnapshot(latestSnap, true);
         if (!running) break;
+        if (oldTR >= 2 && sess.tier === 1) {
+          sess.rDozens = null;
+          render();
+          $('sd-status').textContent = 'Loss covered on LAN! Back to Tier 1.';
+        }
       }
       if (isTimeLimitReached()) {
         stopForTimeLimit();
@@ -3065,6 +3077,33 @@
         continue;
       }
 
+      if (cfg.syncUrl && (cfg.isRecovery || (sess.tier >= 2 && hasOtherOnlinePeers() && !Boolean(sess.waitingForB || sess.waitingLowLoss)))) {
+        const tPre = cfg.syncUrl.startsWith('https://') ? 2200 : 1200;
+        $('sd-status').textContent = 'Checking LAN Universal Deficit...';
+        const snapPre = await gmJson(buildSyncStateUrl(cfg.syncUrl), 'GET', null, tPre);
+        const oldT = sess.tier;
+        applyUniversalSnapshot(snapPre, true);
+        if (!running) break;
+        if (oldT >= 2 && sess.tier === 1) {
+          render();
+          $('sd-status').textContent = 'Loss covered on LAN! Back to Tier 1.';
+        }
+      }
+      const snapDef = latestSnap && latestSnap.ok ? (parseFloat(latestSnap.universal_deficit) || 0) : 0;
+      if (
+        cfg.syncUrl && latestSnap && latestSnap.ok && (
+          ((sess.tier | 0) === 1 && snapDef > 0) ||
+          ((sess.tier | 0) >= 2 && snapDef <= 0)
+        )
+      ) {
+        const oldT2 = sess.tier;
+        applyUniversalSnapshot(latestSnap, true);
+        if (!running) break;
+        if (oldT2 >= 2 && sess.tier === 1) {
+          render();
+          $('sd-status').textContent = 'Loss covered on LAN! Back to Tier 1.';
+        }
+      }
       if (!isRouletteActive()) {
         const targetMult = effectivePayoutStr(cfg, sess.currentStep, Boolean(sess.waitingForB || sess.waitingLowLoss));
         const multInput = findMultiplierInput();
@@ -3078,23 +3117,6 @@
         if (sModePre !== 'off' || (parseInt(cfg.flipOnLosses || '0', 10) || 0) > 0) {
           await syncDiceRollSide(sess.rollSide === 'under' ? 'under' : 'over');
         }
-      }
-
-      if (cfg.syncUrl && (cfg.isRecovery || (sess.tier >= 2 && hasOtherOnlinePeers() && !Boolean(sess.waitingForB || sess.waitingLowLoss)))) {
-        const tPre = cfg.syncUrl.startsWith('https://') ? 2200 : 1200;
-        $('sd-status').textContent = 'Checking LAN Universal Deficit...';
-        const snapPre = await gmJson(buildSyncStateUrl(cfg.syncUrl), 'GET', null, tPre);
-        const oldT = sess.tier;
-        applyUniversalSnapshot(snapPre, true);
-        if (!running) break;
-        if (oldT >= 2 && sess.tier === 1) {
-          render();
-          $('sd-status').textContent = 'Loss covered on LAN! Back to Tier 1.';
-        }
-      }
-      if (cfg.syncUrl && latestSnap && latestSnap.ok && (sess.tier | 0) === 1 && (parseFloat(latestSnap.universal_deficit) || 0) > 0) {
-        applyUniversalSnapshot(latestSnap, true);
-        if (!running) break;
       }
       if (isTimeLimitReached()) {
         stopForTimeLimit();
