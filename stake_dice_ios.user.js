@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      4.9.0
+// @version      4.9.1
 // @description  Independent T2+ Step 0 toggle (T2S0: ON/OFF) + fix stale WARM/GATE<=70 Tracker status after warmup exits.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
@@ -22,7 +22,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '4.9.0';
+  const APP_VERSION = '4.9.1';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -472,6 +472,7 @@
       sideLastFlipActiveSec: 0,
       peakGoalProfit: 0,
       patTag: '',
+      preSplitStrategy: '',
       rounds: 0,
       wins: 0,
       losses: 0,
@@ -1314,6 +1315,23 @@
     if ($('sd-lowloss-wrap')) $('sd-lowloss-wrap').style.display = showS0 ? 'flex' : 'none';
   }
 
+  function clearGuardsAndSplit() {
+    sess.patTag = '';
+    if (sess.preSplitStrategy) {
+      cfg.strategy = sess.preSplitStrategy;
+      if ($('sd-strat')) $('sd-strat').value = cfg.strategy;
+      sess.preSplitStrategy = '';
+    }
+    cfg.deepShiftStep = 0; if ($('sd-dstep')) $('sd-dstep').value = '0';
+    cfg.deepPayout = '2.0'; if ($('sd-dpayout')) $('sd-dpayout').value = '2.0';
+    cfg.deepLossMult = '2.2'; if ($('sd-dmult')) $('sd-dmult').value = '2.2';
+    cfg.flipOnLosses = 0; if ($('sd-flip')) $('sd-flip').value = '0';
+    cfg.winBrakePct = 0; if ($('sd-brake')) $('sd-brake').value = '0';
+    cfg.jitterPct = 0; if ($('sd-jit')) $('sd-jit').value = '0';
+    cfg.trailLockPct = 0; if ($('sd-trail')) $('sd-trail').value = '0';
+    applyGameModeVisibility();
+  }
+
   function applyHostConfig(hc) {
     if (!hc || typeof hc !== 'object') return;
     if (hc.base_price !== undefined) { cfg.basePrice = String(hc.base_price); $('sd-base').value = cfg.basePrice; }
@@ -1433,6 +1451,7 @@
     if (patSeq > Number(sess.lastPatternSeq)) {
       sess.lastPatternSeq = patSeq;
       if (snap.assigned_pattern && typeof snap.assigned_pattern === 'object' && Object.keys(snap.assigned_pattern).length > 0) {
+        if (!sess.preSplitStrategy && !sess.patTag) sess.preSplitStrategy = cfg.strategy;
         sess.patTag = String(snap.assigned_pattern.pat_tag || '').slice(0, 16);
         applyHostConfig(snap.assigned_pattern);
       }
@@ -1486,9 +1505,11 @@
         sess.syncResetSeq = remSeq;
       }
       if (remSeq > (Number(sess.syncResetSeq) || 0)) {
+        clearGuardsAndSplit();
+        const resetMinStep = initialStepForStrategy(cfg.strategy, cfg.gameMode);
         Object.assign(sess, {
-          currentStep: minStep, tier: 1, waitingForB: false, waitingLowLoss: false, entryLowLossStreak: 0, entryLowConsecB: 0, scoutWinsRemaining: 0, scoutWinsTarget: 0, aaLossStreak: 0,
-          rollingOutcomes: [], winBrakeActive: false, rollSide: 'over', sideRoundCount: 0, sideLastFlipActiveSec: 0, peakGoalProfit: 0,
+          currentStep: resetMinStep, tier: 1, waitingForB: false, waitingLowLoss: false, entryLowLossStreak: 0, entryLowConsecB: 0, scoutWinsRemaining: 0, scoutWinsTarget: 0, aaLossStreak: 0,
+          rollingOutcomes: [], winBrakeActive: false, rollSide: 'over', sideRoundCount: 0, sideLastFlipActiveSec: 0, peakGoalProfit: 0, patTag: '', preSplitStrategy: '',
           tierLossAccum: 0, recoveryDeficit: 0,
           rounds: 0, wins: 0, losses: 0, resets: 0, curLossStreak: 0, longestLossStreak: 0,
           activeSeconds: 0, warmupElapsedSec: 0, timerBaseline: 0, timerCompleted: false, lastTimerStr: '', sessionProfit: 0, goalBaseline: 0, goalCompleted: false, lastGoalStr: '',
@@ -2534,12 +2555,13 @@
     if (running || starting) return;
     reloadTimerToken += 1;
     syncInputs();
+    clearGuardsAndSplit();
     const minStep = initialStepForStrategy(cfg.strategy, cfg.gameMode);
 
     const resetBal = findLiveBalanceStr() || '';
     Object.assign(sess, {
       currentStep: minStep, tier: 1, waitingForB: false, waitingLowLoss: false, entryLowLossStreak: 0, entryLowConsecB: 0, scoutWinsRemaining: 0, scoutWinsTarget: 0, aaLossStreak: 0,
-      rollingOutcomes: [], winBrakeActive: false, rollSide: 'over', sideRoundCount: 0, sideLastFlipActiveSec: 0, peakGoalProfit: 0, patTag: '',
+      rollingOutcomes: [], winBrakeActive: false, rollSide: 'over', sideRoundCount: 0, sideLastFlipActiveSec: 0, peakGoalProfit: 0, patTag: '', preSplitStrategy: '',
       tierLossAccum: 0, recoveryDeficit: 0,
       rounds: 0, wins: 0, losses: 0, resets: 0, curLossStreak: 0, longestLossStreak: 0,
       activeSeconds: 0, warmupElapsedSec: 0, timerBaseline: 0, timerCompleted: false, lastTimerStr: '', sessionProfit: 0, goalBaseline: 0, goalCompleted: false, lastGoalStr: '',
@@ -2554,7 +2576,7 @@
     if (cfg.syncUrl) {
       gmJson(`${cfg.syncUrl}/sync/reset`, 'POST', { room: cfg.syncRoom || 'default' });
     }
-    $('sd-status').textContent = 'Stats reset (inputs kept)';
+    $('sd-status').textContent = 'Stats, Split & Guards reset (core inputs kept)';
   };
 
   function arePageControlsReady() {

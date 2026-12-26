@@ -1,8 +1,8 @@
 {
-    "version": "4.9.0",
-    "script_version": "4.9.0",
-    "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.9.0/StakeDiceOverlay.exe",
+    "version": "4.9.1",
+    "script_version": "4.9.1",
+    "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.9.1/StakeDiceOverlay.exe",
     "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-    "sha256": "9ed4701e413be6789ddf96a1c88c431ef17926bcc1bbd20e56e9f7761bf4a588",
-    "notes": "v4.9.0: Multi-device Tier 1 deficit stops only that hitter into WAIT-D while clean peers & Recovery shift to Tier 2 (unfinished Tier 1 devices finish streak first)."
+    "sha256": "8457ab5f8d6c765a187941fa616e71826586a34733a09d7d94acf0ba0289a1f5",
+    "notes": "v4.9.1: Reset clears Split preset, restores pre-Split strategy, and resets all Split/Dynamic Guard fields across Host and peers."
 }
