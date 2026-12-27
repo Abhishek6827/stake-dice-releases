@@ -1,9 +1,9 @@
 {
-  "version": "4.9.4",
-  "script_version": "4.9.4",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.9.4/StakeDiceOverlay.exe",
+  "version": "4.9.5",
+  "script_version": "4.9.5",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.9.5/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "8605ef5152fc8b482b5cca5a6ce68ddc203b9efe844b62303f92f29027079168",
-  "notes": "v4.9.4: Multi-device Tier N->N+1 escalation (WAIT-D + peer Tier 2/3/... shift) + RUN-first Tracker sorting.",
-  "download_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.9.4/StakeDiceOverlay.exe"
+  "sha256": "f4031bb0097045fd620503d91a3bb46a2f8369e33c4f0a66e51086a8bc0c124d",
+  "notes": "v4.9.5: Multi-host Room auto-discovery (127.0.0.1 + per-room LAN & Public beacons without aborting on Wrong room key).",
+  "download_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.9.5/StakeDiceOverlay.exe"
 }

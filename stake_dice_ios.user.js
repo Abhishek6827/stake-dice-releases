@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      4.9.4
-// @description  Multi-device Tier N->N+1 escalation (WAIT-D + peer Tier 2/3/... shift) + RUN-first Tracker sort.
+// @version      4.9.5
+// @description  Multi-host Room discovery (127.0.0.1 -> LAN -> per-Room LAN/Public beacons without aborting on another host's Wrong room key) + Multi-device Tier N->N+1 + RUN-first Tracker.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
 // @run-at       document-idle
@@ -22,7 +22,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '4.9.4';
+  const APP_VERSION = '4.9.5';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -83,6 +83,7 @@
   const MANIFEST_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_version.json';
   const SCRIPT_URL = 'https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js';
   const DEFAULT_SYNC_URL = 'http://192.168.31.193:18765';
+  const LOCAL_SYNC_URL = 'http://127.0.0.1:18765';
   const STORAGE_KEY = 'stake_dice_hud_v2_state';
   const GAME_MODE_LABELS = {
     dice: 'Dice',
@@ -1208,19 +1209,27 @@
     catch { return { ok: false, error: 'bad json' }; }
   }
 
-  function discoveryTopic(room) {
-    const cleanRoom = String(room || '').trim() || 'default';
-    const raw = `sd-beacon-v1|${DEFAULT_SYNC_URL.replace(/\/+$/, '')}|${cleanRoom}`;
-    const bytes = new TextEncoder().encode(raw);
+  function beaconTopicFor(seed, prefix = 'sddisc') {
+    const bytes = new TextEncoder().encode(seed);
     let h1 = 0x811c9dc5, h2 = 0x9e3779b9;
     for (let i = 0; i < bytes.length; i++) {
       h1 = Math.imul(h1 ^ bytes[i], 0x01000193) >>> 0;
       h2 = Math.imul(h2 ^ (bytes[i] + 17), 0x01000193) >>> 0;
     }
-    return `sddisc_${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+    return `${prefix}_${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
   }
 
-  function extractLatestPublicUrl(ndjsonText) {
+  function discoveryTopic(room) {
+    const cleanRoom = String(room || '').trim() || 'default';
+    return beaconTopicFor(`sd-beacon-v1|${DEFAULT_SYNC_URL.replace(/\/+$/, '')}|${cleanRoom}`, 'sddisc');
+  }
+
+  function lanDiscoveryTopic(room) {
+    const cleanRoom = String(room || '').trim() || 'default';
+    return beaconTopicFor(`sd-beacon-v1|${DEFAULT_SYNC_URL.replace(/\/+$/, '')}|__lan__|${cleanRoom}`, 'sdlan');
+  }
+
+  function extractLatestUrlMatching(ndjsonText, pattern) {
     const lines = String(ndjsonText || '').split(/\r?\n/);
     for (let i = lines.length - 1; i >= 0; i--) {
       const s = lines[i].trim();
@@ -1232,16 +1241,31 @@
       const msg = String(obj.message || '').trim();
       if (!msg) continue;
       if (msg.toUpperCase() === 'OFF') return '';
-      const m = msg.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i);
+      const m = msg.match(pattern);
       if (m) return m[0];
     }
     return '';
   }
 
-  async function discoverPublicUrl(room) {
-    const topic = discoveryTopic(room);
+  function extractLatestPublicUrl(ndjsonText) {
+    return extractLatestUrlMatching(ndjsonText, /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i);
+  }
+
+  function extractLatestLanUrl(ndjsonText) {
+    return extractLatestUrlMatching(ndjsonText, /http:\/\/[0-9]{1,3}(?:\.[0-9]{1,3}){3}:[0-9]{1,5}/i);
+  }
+
+  async function discoverBeaconUrl(topic, pattern) {
     const res = await gmText(`${NTFY_BEACON_BASE}/${topic}/json?poll=1&since=all`, 'GET', null, 4000, 'text/plain');
-    return res.ok ? extractLatestPublicUrl(res.text) : '';
+    return res.ok ? extractLatestUrlMatching(res.text, pattern) : '';
+  }
+
+  async function discoverPublicUrl(room) {
+    return discoverBeaconUrl(discoveryTopic(room), /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i);
+  }
+
+  async function discoverLanUrl(room) {
+    return discoverBeaconUrl(lanDiscoveryTopic(room), /http:\/\/[0-9]{1,3}(?:\.[0-9]{1,3}){3}:[0-9]{1,5}/i);
   }
 
   function cleanSyncBase(raw) {
@@ -2375,42 +2399,74 @@
   }
 
   $('sd-sync-def').onclick = async () => {
-    cfg.syncUrl = DEFAULT_SYNC_URL;
     cfg.syncRoom = String(($('sd-room') ? $('sd-room').value : cfg.syncRoom) || 'default').trim() || 'default';
     saveState();
-    $('sd-status').textContent = 'Connecting PC (LAN / Auto-Public)...';
-    const lanSnap = await gmJson(buildSyncStateUrl(DEFAULT_SYNC_URL), 'GET', null, 1500);
-    if (lanSnap && String(lanSnap.error || '').includes('Wrong room key')) {
-      applyUniversalSnapshot(lanSnap, false);
-      $('sd-status').textContent = `Wrong Room Key "${cfg.syncRoom}" — match Host Rm!`;
-      return;
+    $('sd-status').textContent = `Connecting "${cfg.syncRoom}" (Local / LAN / Public)...`;
+    let keyErrSnap = null;
+    const tryCandidate = async (url, timeoutMs) => {
+      if (!url) return null;
+      const sp = await gmJson(buildSyncStateUrl(url), 'GET', null, timeoutMs);
+      if (sp && String(sp.error || '').includes('Wrong room key')) {
+        keyErrSnap = sp;
+        return null;
+      }
+      if (sp && sp.ok) return sp;
+      return null;
+    };
+    const tried = [];
+    for (const [cand, tOut, lbl] of [[LOCAL_SYNC_URL, 700, 'Local PC'], [DEFAULT_SYNC_URL, 1400, 'PC LAN']]) {
+      if (tried.includes(cand)) continue;
+      tried.push(cand);
+      const hit = await tryCandidate(cand, tOut);
+      if (hit) {
+        cfg.syncUrl = cand;
+        saveState();
+        applyUniversalSnapshot(hit, !running);
+        render();
+        $('sd-status').textContent = `Connected ${lbl} [${cfg.syncRoom}] (${syncDevs}d)!`;
+        return;
+      }
     }
-    if (applyUniversalSnapshot(lanSnap, !running)) {
-      render();
-      $('sd-status').textContent = `Connected PC LAN (${syncDevs}d)!`;
-      return;
+    $('sd-status').textContent = `Finding "${cfg.syncRoom}" Host (LAN / Public)...`;
+    const [lanUrlRaw, pubUrl] = await Promise.all([discoverLanUrl(cfg.syncRoom), discoverPublicUrl(cfg.syncRoom)]);
+    const lanUrl = cleanSyncBase(lanUrlRaw);
+    if (lanUrl && !tried.includes(lanUrl)) {
+      tried.push(lanUrl);
+      const lanHit = await tryCandidate(lanUrl, 1600);
+      if (lanHit) {
+        cfg.syncUrl = lanUrl;
+        saveState();
+        applyUniversalSnapshot(lanHit, !running);
+        render();
+        $('sd-status').textContent = `Auto-connected LAN [${cfg.syncRoom}] (${syncDevs}d)!`;
+        return;
+      }
     }
-    $('sd-status').textContent = 'LAN blocked — finding PC Public URL...';
-    const pubUrl = await discoverPublicUrl(cfg.syncRoom);
-    if (!pubUrl) {
-      $('sd-status').textContent = 'No PC Public URL found — tap Host + Public on PC';
-      return;
-    }
-    cfg.syncUrl = pubUrl;
-    saveState();
-    let pubSnap = await gmJson(buildSyncStateUrl(pubUrl), 'GET', null, 4000);
-    if (!pubSnap || !pubSnap.ok) {
-      await bgSleep(700);
-      pubSnap = await gmJson(buildSyncStateUrl(pubUrl), 'GET', null, 4500);
-    }
-    if (applyUniversalSnapshot(pubSnap, !running)) {
-      render();
-      $('sd-status').textContent = `Auto-connected Public HTTPS (${syncDevs}d)!`;
-    } else {
+    if (pubUrl) {
+      cfg.syncUrl = pubUrl;
+      saveState();
+      let pubSnap = await gmJson(buildSyncStateUrl(pubUrl), 'GET', null, 4000);
+      if (!pubSnap || !pubSnap.ok) {
+        await bgSleep(700);
+        pubSnap = await gmJson(buildSyncStateUrl(pubUrl), 'GET', null, 4500);
+      }
+      if (pubSnap && String(pubSnap.error || '').includes('Wrong room key')) keyErrSnap = pubSnap;
+      if (applyUniversalSnapshot(pubSnap, !running)) {
+        render();
+        $('sd-status').textContent = `Auto-connected Public HTTPS [${cfg.syncRoom}] (${syncDevs}d)!`;
+        return;
+      }
       const errDetail = pubSnap && pubSnap.error ? pubSnap.error : 'offline';
       const shortHost = pubUrl.replace(/^https?:\/\//i, '').slice(0, 18);
       $('sd-status').textContent = `Pub err (${errDetail}) @ ${shortHost}…`;
+      return;
     }
+    if (keyErrSnap) {
+      applyUniversalSnapshot(keyErrSnap, false);
+      $('sd-status').textContent = `Wrong Room Key "${cfg.syncRoom}" — start Host/Public with Rm=${cfg.syncRoom}!`;
+      return;
+    }
+    $('sd-status').textContent = `No Host/Public found for "${cfg.syncRoom}" — tap Host on PC`;
   };
 
   function commitActiveElapsed(stopClock = false) {
@@ -3788,20 +3844,36 @@
     try {
       const rm = String(cfg.syncRoom || 'default').trim() || 'default';
       const bPoll = captureLocalBalances();
-      // Try fast LAN first, then discover latest PC1 Public HTTPS tunnel URL via beacon
-      const lanSnap = await gmJson(buildSyncStateUrl(DEFAULT_SYNC_URL, running, sess.waitingDeficitResume, bPoll), 'GET', null, 1500);
-      if (lanSnap && String(lanSnap.error || '').includes('Wrong room key')) {
-        applyUniversalSnapshot(lanSnap, false);
-        return;
+      let keyErrSnap = null;
+      const tried = [];
+      for (const [cand, tOut] of [[LOCAL_SYNC_URL, 700], [DEFAULT_SYNC_URL, 1400]]) {
+        if (tried.includes(cand)) continue;
+        tried.push(cand);
+        const sp = await gmJson(buildSyncStateUrl(cand, running, sess.waitingDeficitResume, bPoll), 'GET', null, tOut);
+        if (sp && String(sp.error || '').includes('Wrong room key')) {
+          keyErrSnap = sp;
+          continue;
+        }
+        if (sp && sp.ok) {
+          cfg.syncUrl = cand;
+          saveState();
+          applyUniversalSnapshot(sp, !running);
+          render();
+          return;
+        }
       }
-      if (lanSnap && lanSnap.ok) {
-        cfg.syncUrl = DEFAULT_SYNC_URL;
-        saveState();
-        applyUniversalSnapshot(lanSnap, !running);
-        render();
-        return;
+      const [lanUrlRaw, pubUrl] = await Promise.all([discoverLanUrl(rm), discoverPublicUrl(rm)]);
+      const lanUrl = cleanSyncBase(lanUrlRaw);
+      if (lanUrl && !tried.includes(lanUrl)) {
+        const lanSnap = await gmJson(buildSyncStateUrl(lanUrl, running, sess.waitingDeficitResume, bPoll), 'GET', null, 1600);
+        if (lanSnap && lanSnap.ok) {
+          cfg.syncUrl = lanUrl;
+          saveState();
+          applyUniversalSnapshot(lanSnap, !running);
+          render();
+          return;
+        }
       }
-      const pubUrl = await discoverPublicUrl(rm);
       if (pubUrl) {
         const pubSnap = await gmJson(buildSyncStateUrl(pubUrl, running, sess.waitingDeficitResume, bPoll), 'GET', null, 4000);
         if (pubSnap && pubSnap.ok) {
@@ -3810,8 +3882,10 @@
           applyUniversalSnapshot(pubSnap, !running);
           render();
           if (!running) $('sd-status').textContent = `Auto-reconnected Public (${syncDevs}d)`;
+          return;
         }
       }
+      if (keyErrSnap) applyUniversalSnapshot(keyErrSnap, false);
     } finally {
       syncReconnecting = false;
     }
