@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      4.9.3
-// @description  Fix Tier 2 LowL/Wait-B peers immediately dropping back to Tier 1 S0 when Universal Deficit clears to 0 + T2LL toggle.
+// @version      4.9.4
+// @description  Multi-device Tier N->N+1 escalation (WAIT-D + peer Tier 2/3/... shift) + RUN-first Tracker sort.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
 // @run-at       document-idle
@@ -22,7 +22,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '4.9.3';
+  const APP_VERSION = '4.9.4';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -1551,8 +1551,9 @@
         sess.tierLossAccum = 0;
         armLowLossEntry();
         ensureWaitBTriggerGate();
-      } else if ((sess.tier | 0) === 1 && sess.recoveryDeficit > 0) {
-        enterTier2FromDeficit();
+      } else if (sess.recoveryDeficit > 0) {
+        const snapT = Math.max(2, parseInt(snap.tier || '2', 10) || 2);
+        enterTier2FromDeficit(snapT);
       }
       if (sess.waitingDeficitResume && !running) {
         if (snap.stop_reason) {
@@ -1571,7 +1572,8 @@
             sess.reloadWatchdogActive = false;
             if (fifoWake) sess.deficitWakeSeq = wakeSeq;
             const maxT = Math.max(1, parseInt(cfg.maxTiers || '2', 10) || 2);
-            const wakeTier = (fifoWake && !defCleared && isEffectiveTiered(cfg) && maxT >= 2) ? 2 : 1;
+            const snapTW = Math.min(maxT, Math.max(2, parseInt(snap.tier || '2', 10) || 2));
+            const wakeTier = (fifoWake && !defCleared && isEffectiveTiered(cfg) && maxT >= 2) ? snapTW : 1;
             resetToTier1Step1(wakeTier);
             if (defCleared) sess.recoveryDeficit = 0;
             ensureWaitBTriggerGate();
@@ -1606,7 +1608,8 @@
       return true;
     } else if (!running && !starting && cfg.isRecovery && sess.recArmed && !sess.waitingDeficitResume && !sess.autoResumeAfterReload && !reloadWaitActive && !snap.stop_reason && liveDefNow > 0) {
       const maxT = Math.max(1, parseInt(cfg.maxTiers || '2', 10) || 2);
-      const recTier = (isEffectiveTiered(cfg) && maxT >= 2) ? 2 : 1;
+      const snapTR = Math.min(maxT, Math.max(2, parseInt(snap.tier || '2', 10) || 2));
+      const recTier = (isEffectiveTiered(cfg) && maxT >= 2) ? snapTR : 1;
       resetToTier1Step1(recTier);
       ensureWaitBTriggerGate();
       triggerDeficitResume = true;
@@ -1850,14 +1853,16 @@
     return parts.join('|').slice(0, 16);
   }
 
-  function enterTier2FromDeficit() {
+  function enterTier2FromDeficit(targetTier = 2) {
     if (!isEffectiveTiered(cfg)) return false;
     const maxT = Math.max(1, parseInt(cfg.maxTiers || '2', 10) || 2);
-    if (maxT < 2 || (sess.tier | 0) !== 1 || (Number(sess.recoveryDeficit) || 0) <= 0) return false;
-    const initT1 = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, 1, cfg.enableTier2StepZero);
-    if ((Number(sess.tierLossAccum) || 0) > 0 || (sess.currentStep | 0) > initT1) return false;
-    sess.tier = 2;
-    sess.currentStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, 2, cfg.enableTier2StepZero);
+    const tgt = Math.min(maxT, Math.max(2, parseInt(targetTier || 2, 10) || 2));
+    const curT = Math.max(1, sess.tier | 0);
+    if (maxT < 2 || curT >= tgt || (Number(sess.recoveryDeficit) || 0) <= 0) return false;
+    const initCur = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, curT, cfg.enableTier2StepZero);
+    if ((curT <= 1 && (Number(sess.tierLossAccum) || 0) > 0) || (sess.currentStep | 0) > initCur) return false;
+    sess.tier = tgt;
+    sess.currentStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, tgt, cfg.enableTier2StepZero);
     sess.aaLossStreak = 0;
     if (!isRouletteActive()) {
       if (lowLossTriggerCount(cfg, sess.tier) > 0) {
@@ -2109,12 +2114,25 @@
     $('sd-trk-summary').innerHTML =
       `<span style="color:${prog >= 0 ? '#34d399' : '#f87171'};font-weight:700;">${useSync ? 'Univ' : 'Device'}: ${formatNum(univP, dec)}</span> | <span style="color:${univD > 0 ? '#fb923c' : '#94a3b8'};font-weight:700;">Def: ${formatNum(univD, dec)}</span> | Run: ${runCnt}/${rows.length}<br>` +
       `Goal: ${goal > 0 ? `${formatNum(prog, dec)} / ${cfg.profitGoal} (${pct.toFixed(1)}%)` : 'Off'} | Rem: ${goal > 0 ? formatNum(rem, dec) : '-'}${acctLine}`;
+    const trkRank = (r) => {
+      if (!r.online) return 8;
+      if (r.running) {
+        const gs = String(r.gate_state || '').toLowerCase();
+        if (gs === 'lowb') return 1;
+        if (gs === 'lowl') return 2;
+        if (gs === 'gate') return 3;
+        if (gs === 'warm') return 4;
+        return 0;
+      }
+      if (r.wait_def) return 5;
+      if (r.rec_wait) return 6;
+      return 7;
+    };
     const sortedRows = [...rows].sort((a, b) => {
-      const ba = !a.online ? 2 : (a.wait_def ? 1 : 0);
-      const bb = !b.online ? 2 : (b.wait_def ? 1 : 0);
-      if (ba !== bb) return ba - bb;
+      const ra = trkRank(a);
+      const rb = trkRank(b);
+      if (ra !== rb) return ra - rb;
       if (Boolean(a.is_host) !== Boolean(b.is_host)) return a.is_host ? -1 : 1;
-      if (Boolean(a.running) !== Boolean(b.running)) return a.running ? -1 : 1;
       return String(a.device_name || a.device_id || '').localeCompare(String(b.device_name || b.device_id || ''));
     });
     $('sd-trk-list').innerHTML = sortedRows.map((r) => {
@@ -2712,9 +2730,11 @@
         }
       }
       const snapDefR = latestSnap && latestSnap.ok ? (parseFloat(latestSnap.universal_deficit) || 0) : 0;
+      const maxTR = Math.max(1, parseInt(cfg.maxTiers || '2', 10) || 2);
+      const snapTierR = latestSnap && latestSnap.ok ? Math.min(maxTR, Math.max(1, parseInt(latestSnap.tier || '1', 10) || 1)) : 1;
       if (
         cfg.syncUrl && latestSnap && latestSnap.ok && (
-          ((sess.tier | 0) === 1 && snapDefR > 0) ||
+          ((sess.tier | 0) < snapTierR && snapDefR > 0) ||
           ((sess.tier | 0) >= 2 && snapDefR <= 0)
         )
       ) {
@@ -2909,7 +2929,7 @@
               deficitDelta = cleanFloat(totalStake);
               if (played >= effectiveMaxSteps(cfg, sess.tier)) {
                 sess.currentStep = 1;
-                if (sess.tier >= maxTiers) hitMaxTierStop = true;
+                if (sess.tier >= maxTiers || hasOtherOnlinePeers()) hitMaxTierStop = true;
                 else sess.tier += 1;
               } else sess.currentStep = played + 1;
             }
@@ -2956,8 +2976,11 @@
           is_recovery: Boolean(cfg.isRecovery),
           step: mEv.step,
           tier: mEv.tier,
+          max_tiers: maxTiers,
           step_bet: mEv.step_bet,
           wait_b: mEv.wait_b,
+          gate_state: getGateState() || 'run',
+          ll_info: getLowLossInfo(),
           profit_goal: cfg.profitGoal || '0',
           stop_loss: cfg.stopLoss || '0',
           timer_limit: timerLimitSec(),
@@ -3090,9 +3113,11 @@
         }
       }
       const snapDef = latestSnap && latestSnap.ok ? (parseFloat(latestSnap.universal_deficit) || 0) : 0;
+      const maxTD = Math.max(1, parseInt(cfg.maxTiers || '2', 10) || 2);
+      const snapTierD = latestSnap && latestSnap.ok ? Math.min(maxTD, Math.max(1, parseInt(latestSnap.tier || '1', 10) || 1)) : 1;
       if (
         cfg.syncUrl && latestSnap && latestSnap.ok && (
-          ((sess.tier | 0) === 1 && snapDef > 0) ||
+          ((sess.tier | 0) < snapTierD && snapDef > 0) ||
           ((sess.tier | 0) >= 2 && snapDef <= 0)
         )
       ) {
@@ -3366,10 +3391,14 @@
               sess.recoveryDeficit = cleanFloat(sess.recoveryDeficit + stake);
               deficitDelta = cleanFloat(stake);
               if (played >= effMax) {
-                if (sess.tier >= maxTiers) hitMaxTierStop = true;
-                else sess.tier += 1;
-                tierTransitioned = true;
-                sess.currentStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, sess.tier, cfg.enableTier2StepZero);
+                if (sess.tier >= maxTiers || hasPeers) {
+                  hitMaxTierStop = true;
+                  sess.currentStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, sess.tier, cfg.enableTier2StepZero);
+                } else {
+                  sess.tier += 1;
+                  tierTransitioned = true;
+                  sess.currentStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, sess.tier, cfg.enableTier2StepZero);
+                }
               } else sess.currentStep = played + 1;
             }
             if (!hitMaxTierStop) {
@@ -3424,8 +3453,11 @@
           is_recovery: Boolean(cfg.isRecovery),
           step: mEv.step,
           tier: mEv.tier,
+          max_tiers: maxTiers,
           step_bet: mEv.step_bet,
           wait_b: mEv.wait_b,
+          gate_state: getGateState() || 'run',
+          ll_info: getLowLossInfo(),
           profit_goal: cfg.profitGoal || '0',
           stop_loss: cfg.stopLoss || '0',
           timer_limit: timerLimitSec(),
