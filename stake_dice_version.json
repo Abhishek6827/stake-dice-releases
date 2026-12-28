@@ -1,9 +1,9 @@
 {
-  "version": "4.9.6",
-  "script_version": "4.9.6",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.9.6/StakeDiceOverlay.exe",
+  "version": "4.9.7",
+  "script_version": "4.9.7",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.9.7/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "219f4f81ad4f6409a4af33ad3201a01c200291969961e8aed13bebf2f81da5b0",
-  "notes": "v4.9.6: No page reload on deficit hit (WAIT-D in-place), persist script HUD Hide/Show across reloads, and single-device + all-device Telegram deficit alerts.",
-  "download_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.9.6/StakeDiceOverlay.exe"
+  "sha256": "c2d5cc8e80c1765bb898079b4452bc2fbbe84e2895e3fd6577208a1257449527",
+  "notes": "v4.9.7: Smart Hold (Hold@ step + independent H1/T2H toggles): WAIT-H standby until peers cover streak loss (reset Step 0) or all peers hold (advance together).",
+  "download_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.9.7/StakeDiceOverlay.exe"
 }
