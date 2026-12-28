@@ -1,9 +1,9 @@
 {
-  "version": "4.9.7",
-  "script_version": "4.9.7",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.9.7/StakeDiceOverlay.exe",
-  "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "c2d5cc8e80c1765bb898079b4452bc2fbbe84e2895e3fd6577208a1257449527",
-  "notes": "v4.9.7: Smart Hold (Hold@ step + independent H1/T2H toggles): WAIT-H standby until peers cover streak loss (reset Step 0) or all peers hold (advance together).",
-  "download_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.9.7/StakeDiceOverlay.exe"
+    "version":  "4.9.8",
+    "script_version":  "4.9.8",
+    "exe_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.9.8/StakeDiceOverlay.exe",
+    "script_url":  "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
+    "sha256":  "de52730c334e33c030a636958f99c87ab16334ac7c14c6492003e749854715ef",
+    "notes":  "v4.9.8: Continuous per-step Smart Hold (Hold@ + H1/T2H), level-by-level peer catch-up, guard-safe GATE\u003c=70 Low spin before hold, and Tracker remaining Hold Cover display.",
+    "download_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.9.8/StakeDiceOverlay.exe"
 }

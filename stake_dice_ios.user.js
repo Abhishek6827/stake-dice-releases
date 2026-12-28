@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      4.9.7
-// @description  Add Smart Hold (Hold@ step + H1/T2H independent toggles): pause in WAIT-H until peers cover streak loss (reset Step 0) or all peers hold (advance together).
+// @version      4.9.8
+// @description  Continuous per-step Smart Hold (Hold@ + H1/T2H), guard-safe GATE<=70 Low spin before hold, level-by-level catch-up, and tracker hold cover amount.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
 // @run-at       document-idle
@@ -22,7 +22,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '4.9.7';
+  const APP_VERSION = '4.9.8';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -476,7 +476,7 @@
       tierLossAccum: 0,
       recoveryDeficit: 0,
       holdStreakLoss: 0,
-      holdUnlockedStreak: false,
+      holdUnlockedStep: 0,
       waitingHoldResume: false,
       holdCoverSeq: 0,
       holdAdvanceSeq: 0,
@@ -541,6 +541,9 @@
     lastPatternSeq: -1,
     lastCmdSeq: -1,
   });
+  if (sess.holdUnlockedStep === undefined) {
+    sess.holdUnlockedStep = sess.holdUnlockedStreak ? (Number(sess.currentStep) || 0) : 0;
+  }
   if (sess.waitingForB && !(Number(sess.scoutWinsRemaining) > 0)) {
     sess.scoutWinsRemaining = 1;
     sess.scoutWinsTarget = 1;
@@ -1589,7 +1592,7 @@
           currentStep: resetMinStep, tier: 1, waitingForB: false, waitingLowLoss: false, entryLowLossStreak: 0, entryLowConsecB: 0, scoutWinsRemaining: 0, scoutWinsTarget: 0, aaLossStreak: 0,
           rollingOutcomes: [], winBrakeActive: false, rollSide: 'over', sideRoundCount: 0, sideLastFlipActiveSec: 0, peakGoalProfit: 0, patTag: '', preSplitStrategy: '',
           tierLossAccum: 0, recoveryDeficit: 0,
-          holdStreakLoss: 0, holdUnlockedStreak: false, waitingHoldResume: false,
+          holdStreakLoss: 0, holdUnlockedStep: 0, waitingHoldResume: false,
           rounds: 0, wins: 0, losses: 0, resets: 0, curLossStreak: 0, longestLossStreak: 0,
           activeSeconds: 0, warmupElapsedSec: 0, timerBaseline: 0, timerCompleted: false, lastTimerStr: '', sessionProfit: 0, goalBaseline: 0, goalCompleted: false, lastGoalStr: '',
           startBalance: findLiveBalanceStr() || '', liveBalance: findLiveBalanceStr() || '',
@@ -1614,7 +1617,7 @@
         sess.aaLossStreak = 0;
         sess.tierLossAccum = 0;
         sess.holdStreakLoss = 0;
-        sess.holdUnlockedStreak = false;
+        sess.holdUnlockedStep = 0;
         armLowLossEntry();
         ensureWaitBTriggerGate();
       } else if (sess.recoveryDeficit > 0) {
@@ -1833,6 +1836,7 @@
       currentStep: minStep, tier: 1, waitingForB: false, waitingLowLoss: false, entryLowLossStreak: 0, entryLowConsecB: 0, scoutWinsRemaining: 0, scoutWinsTarget: 0, aaLossStreak: 0,
       rollingOutcomes: [], winBrakeActive: false, rollSide: 'over', sideRoundCount: 0, sideLastFlipActiveSec: 0, patTag: '',
       tierLossAccum: 0, recoveryDeficit: keptDeficit,
+      holdStreakLoss: 0, holdUnlockedStep: 0, waitingHoldResume: false,
       rounds: 0, wins: 0, losses: 0, resets: 0, curLossStreak: 0,
       startBalance: sess.startBalance || liveBal, liveBalance: liveBal,
       localRounds: 0, localWins: 0, localLosses: 0,
@@ -1959,14 +1963,14 @@
     armScout(0);
     sess.aaLossStreak = 0;
     sess.holdStreakLoss = 0;
-    sess.holdUnlockedStreak = false;
+    sess.holdUnlockedStep = 0;
     if (effT <= 1) sess.tierLossAccum = 0;
     armLowLossEntry();
     ensureWaitBTriggerGate();
   }
 
   function applyHoldAdvanceUnlock() {
-    sess.holdUnlockedStreak = true;
+    sess.holdUnlockedStep = Math.max(Number(sess.holdUnlockedStep) || 0, Number(sess.currentStep) || 1);
     armScout(requiredScoutAfterLoss());
   }
 
@@ -2005,7 +2009,7 @@
     sess.aaLossStreak = 0;
     sess.tierLossAccum = 0;
     sess.holdStreakLoss = 0;
-    sess.holdUnlockedStreak = false;
+    sess.holdUnlockedStep = 0;
     sess.rDozens = null;
     sess.rLastDozens = null;
     sess.rScoutActive = false;
@@ -2233,8 +2237,11 @@
         : '';
       acctLine = `<br>Acct: ${esc(acctRow.start_balance)} → <span style="color:#fbbf24;">${esc(acctRow.balance)}</span>${netStr}`;
     }
+    const hqLen = useSync ? (Number(latestSnap.hold_queue_len) || 0) : 0;
+    const hTot = useSync && hqLen > 0 ? esc(String(latestSnap.hold_total_rem || '0')) : '';
+    const holdSumHtml = hqLen > 0 ? ` | <span style="color:#facc15;font-weight:700;">Hold: ${hTot} (${hqLen}h)</span>` : '';
     $('sd-trk-summary').innerHTML =
-      `<span style="color:${prog >= 0 ? '#34d399' : '#f87171'};font-weight:700;">${useSync ? 'Univ' : 'Device'}: ${formatNum(univP, dec)}</span> | <span style="color:${univD > 0 ? '#fb923c' : '#94a3b8'};font-weight:700;">Def: ${formatNum(univD, dec)}</span> | Run: ${runCnt}/${rows.length}<br>` +
+      `<span style="color:${prog >= 0 ? '#34d399' : '#f87171'};font-weight:700;">${useSync ? 'Univ' : 'Device'}: ${formatNum(univP, dec)}</span> | <span style="color:${univD > 0 ? '#fb923c' : '#94a3b8'};font-weight:700;">Def: ${formatNum(univD, dec)}</span> | Run: ${runCnt}/${rows.length}${holdSumHtml}<br>` +
       `Goal: ${goal > 0 ? `${formatNum(prog, dec)} / ${cfg.profitGoal} (${pct.toFixed(1)}%)` : 'Off'} | Rem: ${goal > 0 ? formatNum(rem, dec) : '-'}${acctLine}`;
     const trkRank = (r) => {
       if (!r.online) return 8;
@@ -2273,7 +2280,7 @@
       else if (r.running && gsR === 'lowb') { stLbl = llDisp ? `LL ${llDisp}` : 'LL→B'; stCol = '#2dd4bf'; }
       else if (r.running) { stLbl = 'RUN'; stCol = '#34d399'; }
       else if (r.wait_def) { stLbl = 'WAIT-D'; stCol = '#fb923c'; }
-      else if (r.wait_hold) { stLbl = 'WAIT-H'; stCol = '#facc15'; }
+      else if (r.wait_hold) { const hr = esc(String(r.hold_rem || '').trim()); stLbl = hr ? `WAIT-H(${hr})` : 'WAIT-H'; stCol = '#facc15'; }
       else if (r.rec_wait) { stLbl = 'REC-WAIT'; stCol = '#fbbf24'; }
       const sb = esc(r.start_balance || '-');
       const lb = esc(r.balance || '-');
@@ -3455,7 +3462,23 @@
               armScout(0);
               sess.aaLossStreak = 0;
               ensureWaitBTriggerGate();
-              $('sd-status').textContent = sess.waitingLowLoss
+              const hStepSc = holdStepForTier(cfg, sess.tier);
+              if (
+                hasOtherOnlinePeers() &&
+                hStepSc > 0 &&
+                !sess.waitingForB &&
+                !sess.waitingLowLoss &&
+                !isWaitBTriggerWinGateBlocked() &&
+                (Number(sess.holdStreakLoss) || 0) > 0 &&
+                (sess.currentStep | 0) >= hStepSc &&
+                (sess.currentStep | 0) > (Number(sess.holdUnlockedStep) || 0)
+              ) {
+                enterHoldStop = true;
+                holdLossEv = sess.holdStreakLoss;
+              }
+              $('sd-status').textContent = enterHoldStop
+                ? `WAIT-H: Guard cleared, hold before Step ${sess.currentStep} (Loss ${formatNum(holdLossEv, dec)})`
+                : sess.waitingLowLoss
                 ? `Win% > 70%! Resuming Low-Loss ${Number(sess.entryLowLossStreak) || 0}/${lowLossTriggerCount(cfg, sess.tier)}...`
                 : `B (WIN) on ${betStr}! Firing Step ${sess.currentStep}...`;
             }
@@ -3489,7 +3512,7 @@
           armScout(0);
           sess.sessionProfit += winProfit;
           sess.holdStreakLoss = 0;
-          sess.holdUnlockedStreak = false;
+          sess.holdUnlockedStep = 0;
           sess.localProfit = cleanFloat((Number(sess.localProfit) || 0) + winProfit);
           sess.localGoalProfit = cleanFloat((Number(sess.localGoalProfit) || 0) + winProfit);
           if (isEffectiveTiered(cfg)) {
@@ -3539,7 +3562,7 @@
           sess.localGoalProfit = cleanFloat((Number(sess.localGoalProfit) || 0) - stake);
           if (cfg.strategy === 'paroli') {
             sess.holdStreakLoss = 0;
-            sess.holdUnlockedStreak = false;
+            sess.holdUnlockedStep = 0;
           } else {
             sess.holdStreakLoss = cleanFloat((Number(sess.holdStreakLoss) || 0) + stake);
           }
@@ -3560,7 +3583,7 @@
                   else sess.tier += 1;
                   tierTransitioned = true;
                   sess.holdStreakLoss = 0;
-                  sess.holdUnlockedStreak = false;
+                  sess.holdUnlockedStep = 0;
                   sess.currentStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, sess.tier, cfg.enableTier2StepZero);
                 } else sess.currentStep = played + 1;
               } else if (played >= effMax) {
@@ -3569,7 +3592,7 @@
                 sess.recoveryDeficit = cleanFloat(sess.recoveryDeficit + sess.tierLossAccum);
                 sess.tierLossAccum = 0;
                 sess.holdStreakLoss = 0;
-                sess.holdUnlockedStreak = false;
+                sess.holdUnlockedStep = 0;
                 if (sess.tier >= maxTiers || hasPeers) {
                   hitMaxTierStop = true;
                   sess.currentStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, 1, cfg.enableTier2StepZero);
@@ -3584,7 +3607,7 @@
               deficitDelta = cleanFloat(stake);
               if (played >= effMax) {
                 sess.holdStreakLoss = 0;
-                sess.holdUnlockedStreak = false;
+                sess.holdUnlockedStep = 0;
                 if (sess.tier >= maxTiers || hasPeers) {
                   hitMaxTierStop = true;
                   sess.currentStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, sess.tier, cfg.enableTier2StepZero);
@@ -3601,9 +3624,10 @@
               !hitMaxTierStop &&
               !tierTransitioned &&
               hStep > 0 &&
-              !sess.holdUnlockedStreak &&
               (sess.currentStep | 0) > played &&
-              (sess.currentStep | 0) >= hStep
+              (sess.currentStep | 0) >= hStep &&
+              (sess.currentStep | 0) > (Number(sess.holdUnlockedStep) || 0) &&
+              !isWaitBTriggerWinGateBlocked()
             ) {
               enterHoldStop = true;
               holdLossEv = sess.holdStreakLoss;
@@ -3625,11 +3649,17 @@
             if (played >= cfg.maxSteps) {
               sess.currentStep = 1;
               sess.holdStreakLoss = 0;
-              sess.holdUnlockedStreak = false;
+              sess.holdUnlockedStep = 0;
             } else {
               sess.currentStep = played + 1;
               const hStep = holdStepForTier(cfg, 1);
-              if (hasOtherOnlinePeers() && hStep > 0 && !sess.holdUnlockedStreak && (sess.currentStep | 0) >= hStep) {
+              if (
+                hasOtherOnlinePeers() &&
+                hStep > 0 &&
+                (sess.currentStep | 0) >= hStep &&
+                (sess.currentStep | 0) > (Number(sess.holdUnlockedStep) || 0) &&
+                !isWaitBTriggerWinGateBlocked()
+              ) {
                 enterHoldStop = true;
                 holdLossEv = sess.holdStreakLoss;
                 armScout(0);
@@ -3639,6 +3669,9 @@
           }
           if (!hitMaxTierStop && !enterHoldStop && sess.winBrakeActive && !sess.waitingForB) {
             armScout(2);
+          }
+          if (!hitMaxTierStop && !enterHoldStop) {
+            ensureWaitBTriggerGate();
           }
         }
         advanceSideOnRound(false);
@@ -3661,7 +3694,7 @@
       let syncHandledStop = false;
       let eventStopReason = '';
       let eventClrSeq = Number(sess.lastDeficitClearedSeq) || 0;
-      if (cfg.syncUrl && !isScoutRound) {
+      if (cfg.syncUrl && (!isScoutRound || enterHoldStop)) {
         const bEv = captureLocalBalances();
         const mEv = getLocalStepMeta();
         const evPayload = {
@@ -3669,13 +3702,14 @@
           device_id: deviceId,
           device_name: getDeviceDisplayName(),
           won: after.isWin,
-          stake: betStr,
+          stake: isScoutRound ? '0' : betStr,
           payout: payoutStr,
           strategy: cfg.strategy,
           deficit_delta: String(deficitDelta),
           tier1_fail_loss: String(tier1FailLoss),
           hit_max_tier: hitMaxTierStop,
           enter_hold: enterHoldStop,
+          profit_skip: Boolean(isScoutRound),
           hold_loss: String(holdLossEv),
           balance: bEv.live,
           start_balance: bEv.start,
