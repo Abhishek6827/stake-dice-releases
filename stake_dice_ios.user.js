@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      4.9.5
-// @description  Multi-host Room discovery (127.0.0.1 -> LAN -> per-Room LAN/Public beacons without aborting on another host's Wrong room key) + Multi-device Tier N->N+1 + RUN-first Tracker.
+// @version      4.9.6
+// @description  No page reload on Deficit (WAIT-D standby in-place) + persist Hide/Show state across page reloads + Telegram single-device & all-device deficit alerts.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
 // @run-at       document-idle
@@ -22,7 +22,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '4.9.5';
+  const APP_VERSION = '4.9.6';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -406,6 +406,7 @@
       minActiveEnabled: false,
       minActiveDevices: 2,
       collapsed: false,
+      hidden: false,
       trackerMode: false,
       interval: RESET_DEFAULTS.interval,
       profitGoal: '0.00500000',
@@ -994,10 +995,10 @@
         <button id="sd-trk" style="background:#0f766e;color:#ccfbf1;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Tracker</button>
         <button id="sd-col" style="background:#1e3a8a;color:#bfdbfe;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Collapse</button>
         <button id="sd-upd" style="background:#1e293b;color:#cbd5e1;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Upd</button>
-        <button id="sd-hide" style="background:#1e293b;color:#93c5fd;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Hide</button>
+        <button id="sd-hide" style="background:#1e293b;color:#93c5fd;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">${cfg.hidden ? 'Show' : 'Hide'}</button>
       </div>
     </div>
-    <div id="sd-body" style="padding:7px;flex:1;min-height:0;box-sizing:border-box;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;-webkit-overflow-scrolling:touch;">
+    <div id="sd-body" style="padding:7px;flex:1;min-height:0;box-sizing:border-box;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;-webkit-overflow-scrolling:touch;display:${cfg.hidden ? 'none' : 'block'};">
       <div id="sd-main-view">
       <div id="sd-config-wrap">
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;">
@@ -1117,7 +1118,7 @@
   let reloadTimerToken = 0;
   let reloadWaitActive = false;
   let runStartedAt = null;
-  let hidden = false;
+  let hidden = Boolean(cfg.hidden);
   let needsGameMult = true;
   let syncOnline = false;
   let syncDevs = 0;
@@ -2032,6 +2033,8 @@
 
   $('sd-hide').onclick = () => {
     hidden = !hidden;
+    cfg.hidden = hidden;
+    saveState();
     $('sd-body').style.display = hidden ? 'none' : 'block';
     $('sd-hide').textContent = hidden ? 'Show' : 'Hide';
   };
@@ -2225,6 +2228,8 @@
     saveState();
     if (trackerMode && hidden) {
       hidden = false;
+      cfg.hidden = false;
+      saveState();
       $('sd-body').style.display = 'block';
       $('sd-hide').textContent = 'Hide';
     }
@@ -3075,12 +3080,13 @@
         }
       }
       if (hitMaxTierStop && sess.waitingDeficitResume) {
-        $('sd-status').textContent = `STOPPED: Max Tier ${sess.tier} Step ${cfg.maxSteps} — Reloading into WAIT-D...`;
+        running = false;
         roundInFlight = false;
+        $('sd-status').textContent = `STOPPED: Max Tier ${sess.tier} Step ${effectiveMaxSteps(cfg, sess.tier)} — WAIT-D standby`;
         saveState();
-        await bgSleep(250);
-        location.reload();
-        return;
+        render();
+        if (trackerMode) renderTracker();
+        break;
       }
       if (!isScout && !hitMaxTierStop && (!cfg.syncUrl || !syncHandledStop)) {
         const trailStop = checkTrailingLock(dec);
@@ -3559,12 +3565,13 @@
         }
       }
       if (hitMaxTierStop && sess.waitingDeficitResume) {
-        $('sd-status').textContent = `STOPPED: Max Tier ${sess.tier} Step ${cfg.maxSteps} — Reloading into WAIT-D...`;
+        running = false;
         roundInFlight = false;
+        $('sd-status').textContent = `STOPPED: Max Tier ${sess.tier} Step ${effectiveMaxSteps(cfg, sess.tier)} — WAIT-D standby`;
         saveState();
-        await bgSleep(250);
-        location.reload();
-        return;
+        render();
+        if (trackerMode) renderTracker();
+        break;
       }
       if (!isScoutRound && !hitMaxTierStop && (!cfg.syncUrl || !syncHandledStop)) {
         const trailStop = checkTrailingLock(dec);
