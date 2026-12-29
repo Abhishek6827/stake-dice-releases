@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      4.9.9
-// @description  Post-MaxStep WAIT-H (Hold@ > Max Steps), first-fail WAIT-D + remaining peers Tier 2 escalation, and continuous Universal Room Session Timer in Tracker/Overlay.
+// @version      5.0.0
+// @description  Add T2GW (Tier 2+ Gate Wait / WAIT-G): pause non-mid-streak peers (including LowL) whenever any Tier 2+ peer is in GATE<=70 (ignores WARM) and auto-resume all together on gate clear.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
 // @run-at       document-idle
@@ -22,7 +22,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '4.9.9';
+  const APP_VERSION = '5.0.0';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -183,6 +183,7 @@
     enableTier2StepZero: true,
     lowLossTrigger: 0,
     tier2LowLossOnly: false,
+    tier2GateWait: false,
     coldCapRounds: 0,
     maxSessionRounds: 0,
     switchAfterStep: 0,
@@ -393,6 +394,7 @@
       tier2LowLossOnly: RESET_DEFAULTS.tier2LowLossOnly,
       holdEnabled: false,
       holdTier2Enabled: false,
+      tier2GateWait: false,
       holdAtStep: 2,
       coldCapRounds: RESET_DEFAULTS.coldCapRounds,
       maxSessionRounds: RESET_DEFAULTS.maxSessionRounds,
@@ -482,6 +484,8 @@
       holdCoverSeq: 0,
       holdAdvanceSeq: 0,
       holdToDefSeq: 0,
+      waitingGateResume: false,
+      gateWaitSeq: 0,
       waitingForB: false,
       waitingLowLoss: false,
       entryLowLossStreak: 0,
@@ -1078,6 +1082,7 @@
           </label>
           <button id="sd-h1-btn" type="button" title="Toggle Smart Hold on Tier 1" style="background:${cfg.holdEnabled ? '#b45309' : '#1e293b'};color:${cfg.holdEnabled ? '#fef3c7' : '#94a3b8'};border:1px solid #475569;padding:3px 6px;border-radius:4px;font-weight:700;cursor:pointer;">H1: ${cfg.holdEnabled ? 'ON' : 'OFF'}</button>
           <button id="sd-t2h-btn" type="button" title="Toggle Smart Hold on Tier 2+" style="background:${cfg.holdTier2Enabled ? '#c2410c' : '#1e293b'};color:${cfg.holdTier2Enabled ? '#ffedd5' : '#94a3b8'};border:1px solid #475569;padding:3px 6px;border-radius:4px;font-weight:700;cursor:pointer;">T2H: ${cfg.holdTier2Enabled ? 'ON' : 'OFF'}</button>
+          <button id="sd-t2gw-btn" type="button" title="Tier 2+ Gate Wait: Wait in WAIT-G (incl. LowL, NOT mid-streak) whenever any Tier 2+ peer is in GATE<=70 (ignores WARM)" style="background:${cfg.tier2GateWait ? '#d97706' : '#1e293b'};color:${cfg.tier2GateWait ? '#fef3c7' : '#94a3b8'};border:1px solid #475569;padding:3px 6px;border-radius:4px;font-weight:700;cursor:pointer;">T2GW: ${cfg.tier2GateWait ? 'ON' : 'OFF'}</button>
         </div>
         <div id="sd-side-wrap" style="display:${isRouletteActive() ? 'none' : 'flex'};gap:4px;margin-top:4px;align-items:center;">
           <select id="sd-sidemode" title="Mutual Exclusive Over/Under Mode (Off / Rounds / Mins)" style="flex:1;background:#1e293b;color:#c084fc;border:1px solid #334155;border-radius:4px;padding:3px;font-weight:700;">
@@ -1394,6 +1399,12 @@
       $('sd-t2h-btn').style.background = t2hOn ? '#c2410c' : '#1e293b';
       $('sd-t2h-btn').style.color = t2hOn ? '#ffedd5' : '#94a3b8';
     }
+    if ($('sd-t2gw-btn')) {
+      const t2gwOn = Boolean(cfg.tier2GateWait);
+      $('sd-t2gw-btn').textContent = `T2GW: ${t2gwOn ? 'ON' : 'OFF'}`;
+      $('sd-t2gw-btn').style.background = t2gwOn ? '#d97706' : '#1e293b';
+      $('sd-t2gw-btn').style.color = t2gwOn ? '#fef3c7' : '#94a3b8';
+    }
   }
 
   function clearGuardsAndSplit() {
@@ -1426,6 +1437,7 @@
     if (hc.tier2_low_loss_only !== undefined) { cfg.tier2LowLossOnly = Boolean(hc.tier2_low_loss_only); }
     if (hc.hold_enabled !== undefined) { cfg.holdEnabled = Boolean(hc.hold_enabled); }
     if (hc.hold_tier2_enabled !== undefined) { cfg.holdTier2Enabled = Boolean(hc.hold_tier2_enabled); }
+    if (hc.tier2_gate_wait !== undefined) { cfg.tier2GateWait = Boolean(hc.tier2_gate_wait); }
     if (hc.hold_at_step !== undefined) { cfg.holdAtStep = Math.max(1, Math.min(30, parseInt(hc.hold_at_step, 10) || 2)); if ($('sd-holdstep')) $('sd-holdstep').value = String(cfg.holdAtStep); }
     if (hc.max_tiers !== undefined) { cfg.maxTiers = Math.max(1, parseInt(hc.max_tiers, 10) || 2); $('sd-tiers').value = String(cfg.maxTiers); }
     if (hc.tier_multiplier !== undefined) { cfg.tierMult = String(hc.tier_multiplier || '').trim(); $('sd-tmult').value = cfg.tierMult; }
@@ -1553,6 +1565,8 @@
       sess.lastCmdSeq = cmdSeq;
       if (remCmd === 'STOP') {
         sess.waitingDeficitResume = false;
+        sess.waitingHoldResume = false;
+        sess.waitingGateResume = false;
         sess.recArmed = false;
         sess.reloadWatchdogActive = false;
         sess.autoResumeAfterReload = false;
@@ -1599,7 +1613,7 @@
           currentStep: resetMinStep, tier: 1, waitingForB: false, waitingLowLoss: false, entryLowLossStreak: 0, entryLowConsecB: 0, scoutWinsRemaining: 0, scoutWinsTarget: 0, aaLossStreak: 0,
           rollingOutcomes: [], winBrakeActive: false, rollSide: 'over', sideRoundCount: 0, sideLastFlipActiveSec: 0, peakGoalProfit: 0, patTag: '', preSplitStrategy: '',
           tierLossAccum: 0, recoveryDeficit: 0,
-          holdStreakLoss: 0, holdUnlockedStep: 0, lastHoldPostMax: false, waitingHoldResume: false,
+          holdStreakLoss: 0, holdUnlockedStep: 0, lastHoldPostMax: false, waitingHoldResume: false, waitingGateResume: false,
           rounds: 0, wins: 0, losses: 0, resets: 0, curLossStreak: 0, longestLossStreak: 0,
           activeSeconds: 0, warmupElapsedSec: 0, timerBaseline: 0, timerCompleted: false, lastTimerStr: '', sessionProfit: 0, goalBaseline: 0, goalCompleted: false, lastGoalStr: '',
           startBalance: findLiveBalanceStr() || '', liveBalance: findLiveBalanceStr() || '',
@@ -1635,6 +1649,29 @@
         sess.holdCoverSeq = Math.max(Number(sess.holdCoverSeq) || 0, Number(snap.hold_cover_seq) || 0);
         sess.holdAdvanceSeq = Math.max(Number(sess.holdAdvanceSeq) || 0, Number(snap.hold_advance_seq) || 0);
         sess.holdToDefSeq = Math.max(Number(sess.holdToDefSeq) || 0, Number(snap.hold_to_def_seq) || 0);
+      }
+      if (!sess.waitingGateResume && !running) {
+        sess.gateWaitSeq = Math.max(Number(sess.gateWaitSeq) || 0, Number(snap.gate_wait_release_seq) || 0);
+      }
+      if (sess.waitingGateResume && !running) {
+        if (snap.stop_reason) {
+          sess.waitingGateResume = false;
+          saveState();
+        } else {
+          const uDefG = parseFloat(snap.universal_deficit) || 0;
+          const curGw = Number(snap.gate_wait_release_seq) || 0;
+          if (curGw < (Number(sess.gateWaitSeq) || 0)) sess.gateWaitSeq = curGw;
+          const tierDropG = ((sess.tier | 0) < 2 || uDefG <= 0);
+          if (curGw > (Number(sess.gateWaitSeq) || 0) || tierDropG) {
+            sess.waitingGateResume = false;
+            sess.gateWaitSeq = curGw;
+            saveState();
+            triggerDeficitResume = true;
+            triggerResumeMsg = tierDropG
+              ? `Universal Deficit = 0! Resuming Tier 1 Step ${sess.currentStep}`
+              : `All GATE<=70 peers cleared! Auto-resuming Tier ${sess.tier}...`;
+          }
+        }
       }
       if (sess.waitingHoldResume && !running) {
         if (snap.stop_reason) {
@@ -1862,7 +1899,7 @@
       currentStep: minStep, tier: 1, waitingForB: false, waitingLowLoss: false, entryLowLossStreak: 0, entryLowConsecB: 0, scoutWinsRemaining: 0, scoutWinsTarget: 0, aaLossStreak: 0,
       rollingOutcomes: [], winBrakeActive: false, rollSide: 'over', sideRoundCount: 0, sideLastFlipActiveSec: 0, patTag: '',
       tierLossAccum: 0, recoveryDeficit: keptDeficit,
-      holdStreakLoss: 0, holdUnlockedStep: 0, lastHoldPostMax: false, waitingHoldResume: false,
+      holdStreakLoss: 0, holdUnlockedStep: 0, lastHoldPostMax: false, waitingHoldResume: false, waitingGateResume: false,
       rounds: 0, wins: 0, losses: 0, resets: 0, curLossStreak: 0,
       startBalance: sess.startBalance || liveBal, liveBalance: liveBal,
       localRounds: 0, localWins: 0, localLosses: 0,
@@ -1969,6 +2006,27 @@
     return latestSnap.device_tracker.some(
       (r) => r && r.online && String(r.device_id || '') !== deviceId && (Boolean(r.running) || Boolean(r.rec_wait) || Boolean(r.is_recovery))
     );
+  }
+
+  function hasOtherTier2GatePeers() {
+    if (!syncOnline || !latestSnap || !latestSnap.ok || !Array.isArray(latestSnap.device_tracker)) return false;
+    return latestSnap.device_tracker.some(
+      (r) =>
+        r &&
+        r.online &&
+        !r.is_host &&
+        Boolean(r.running) &&
+        String(r.device_id || '') !== deviceId &&
+        (Number(r.tier) || 1) >= 2 &&
+        String(r.gate_state || '').toLowerCase() === 'gate'
+    );
+  }
+
+  function shouldEnterTier2GateWait() {
+    if (!cfg.tier2GateWait || isRouletteActive() || (sess.tier | 0) < 2) return false;
+    if (isWaitBTriggerWinGateBlocked()) return false;
+    const initS = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, sess.tier, cfg.enableTier2StepZero);
+    return (sess.currentStep | 0) <= initS;
   }
 
   function getLivePatTag() {
@@ -2225,7 +2283,7 @@
     let qs = `room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}&device_name=${encodeURIComponent(getDeviceDisplayName())}`;
     if (runFlag !== null) qs += `&running=${runFlag ? '1' : '0'}`;
     if (waitDefFlag !== null) qs += `&wait_def=${waitDefFlag ? '1' : '0'}`;
-    qs += `&wait_hold=${sess.waitingHoldResume ? '1' : '0'}`;
+    qs += `&wait_hold=${sess.waitingHoldResume ? '1' : '0'}&wait_gate=${sess.waitingGateResume ? '1' : '0'}`;
     qs += `&is_recovery=${isRec ? '1' : '0'}&rec_wait=${isRWait ? '1' : '0'}`;
     qs += `&balance=${encodeURIComponent(b.live)}&start_bal=${encodeURIComponent(b.start)}`;
     qs += `&dev_rounds=${Number(sess.localRounds) || 0}&dev_wins=${Number(sess.localWins) || 0}&dev_losses=${Number(sess.localLosses) || 0}`;
@@ -2257,6 +2315,8 @@
           online: true,
           running,
           wait_def: Boolean(sess.waitingDeficitResume),
+          wait_hold: Boolean(sess.waitingHoldResume),
+          wait_gate: Boolean(sess.waitingGateResume),
           step: mOff.step,
           tier: mOff.tier,
           step_bet: mOff.step_bet,
@@ -2310,9 +2370,10 @@
         return 0;
       }
       if (r.wait_def) return 5;
-      if (r.wait_hold) return 6;
-      if (r.rec_wait) return 7;
-      return 8;
+      if (r.wait_gate) return 6;
+      if (r.wait_hold) return 7;
+      if (r.rec_wait) return 8;
+      return 9;
     };
     const sortedRows = [...rows].sort((a, b) => {
       const ra = trkRank(a);
@@ -2336,6 +2397,7 @@
       else if (r.running && gsR === 'lowb') { stLbl = llDisp ? `LL ${llDisp}` : 'LL→B'; stCol = '#2dd4bf'; }
       else if (r.running) { stLbl = 'RUN'; stCol = '#34d399'; }
       else if (r.wait_def) { stLbl = 'WAIT-D'; stCol = '#fb923c'; }
+      else if (r.wait_gate) { stLbl = 'WAIT-G'; stCol = '#fbbf24'; }
       else if (r.wait_hold) { const hr = esc(String(r.hold_rem || '').trim()); stLbl = hr ? `WAIT-H(${hr})` : 'WAIT-H'; stCol = '#facc15'; }
       else if (r.rec_wait) { stLbl = 'REC-WAIT'; stCol = '#fbbf24'; }
       const sb = esc(r.start_balance || '-');
@@ -2549,6 +2611,14 @@
   if ($('sd-t2h-btn')) {
     $('sd-t2h-btn').onclick = () => {
       cfg.holdTier2Enabled = !Boolean(cfg.holdTier2Enabled);
+      applyGameModeVisibility();
+      saveState();
+      render();
+    };
+  }
+  if ($('sd-t2gw-btn')) {
+    $('sd-t2gw-btn').onclick = () => {
+      cfg.tier2GateWait = !Boolean(cfg.tier2GateWait);
       applyGameModeVisibility();
       saveState();
       render();
@@ -2989,6 +3059,23 @@
         stopForTimeLimit();
         break;
       }
+      if (cfg.syncUrl && shouldEnterTier2GateWait() && hasOtherTier2GatePeers()) {
+        commitActiveElapsed(true);
+        running = false;
+        sess.waitingGateResume = true;
+        sess.reloadWatchdogActive = false;
+        sess.autoResumeAfterReload = false;
+        $('sd-status').textContent = 'WAIT-G: Waiting Tier 2 GATE<=70 peers...';
+        saveState();
+        refreshStartBtn();
+        render();
+        if (trackerMode) renderTracker();
+        const bGw = captureLocalBalances();
+        gmJson(buildSyncStateUrl(cfg.syncUrl, false, false, bGw), 'GET', null, 2000).then((sGw) => {
+          if (sGw && sGw.ok) { applyUniversalSnapshot(sGw, !running); render(); }
+        });
+        break;
+      }
 
       const histBefore = readRouletteHistory();
       const rPlan = resolveRouletteRoundDozens(histBefore.nums, Boolean(sess.rScoutActive), sess.rDozens, sess.rLastDozens);
@@ -3389,6 +3476,23 @@
         stopForTimeLimit();
         break;
       }
+      if (cfg.syncUrl && shouldEnterTier2GateWait() && hasOtherTier2GatePeers()) {
+        commitActiveElapsed(true);
+        running = false;
+        sess.waitingGateResume = true;
+        sess.reloadWatchdogActive = false;
+        sess.autoResumeAfterReload = false;
+        $('sd-status').textContent = 'WAIT-G: Waiting Tier 2 GATE<=70 peers...';
+        saveState();
+        refreshStartBtn();
+        render();
+        if (trackerMode) renderTracker();
+        const bGw = captureLocalBalances();
+        gmJson(buildSyncStateUrl(cfg.syncUrl, false, false, bGw), 'GET', null, 2000).then((sGw) => {
+          if (sGw && sGw.ok) { applyUniversalSnapshot(sGw, !running); render(); }
+        });
+        break;
+      }
 
       roundInFlight = true;
       const gatedPre = ensureWaitBTriggerGate();
@@ -3556,6 +3660,11 @@
           }
         }
         advanceSideOnRound(true);
+        if (cfg.syncUrl && gateWasActive && !isWaitBTriggerWinGateBlocked() && (sess.tier | 0) >= 2 && cfg.tier2GateWait && !enterHoldStop) {
+          const bGc = captureLocalBalances();
+          const sGc = await gmJson(buildSyncStateUrl(cfg.syncUrl, true, false, bGc), 'GET', null, 2000);
+          if (sGc && sGc.ok) applyUniversalSnapshot(sGc, false);
+        }
       } else {
         updateRollingBrake(after.isWin);
         sess.rounds += 1;

@@ -1,9 +1,9 @@
 {
-    "version":  "4.9.9",
-    "script_version":  "4.9.9",
-    "exe_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.9.9/StakeDiceOverlay.exe",
+    "version":  "5.0.0",
+    "script_version":  "5.0.0",
+    "exe_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.0.0/StakeDiceOverlay.exe",
     "script_url":  "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-    "sha256":  "743aa8b242970ccda92b10b8e07181750356d68986f075c83a6fdf3d57cbc52d",
-    "notes":  "v4.9.9: Post-MaxStep WAIT-H (Hold@ \u003e Max Steps: cover in Tier 1, or on all-fail move 1st hitter to WAIT-D and peers to Tier 2), plus continuous Universal Session Timer across Host Overlay Loop: and all Trackers.",
-    "download_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.9.9/StakeDiceOverlay.exe"
+    "sha256":  "d305a907dfa098e76d31def00aed7bb4c3d4a0b007535070d71c43894a57a403",
+    "notes":  "v5.0.0: Added T2GW (Tier 2+ Gate Wait / WAIT-G) toggle: non-mid-streak devices (including LowL) pause cleanly while any Tier 2+ peer is in GATE\u003c=70 (ignores WARM) and auto-resume together once all gate peers clear.",
+    "download_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.0.0/StakeDiceOverlay.exe"
 }
