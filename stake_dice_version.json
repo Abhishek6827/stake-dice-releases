@@ -1,9 +1,9 @@
-﻿{
-    "version":  "5.1.0",
-    "script_version":  "5.1.0",
-    "exe_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.1.0/StakeDiceOverlay.exe",
-    "download_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.1.0/StakeDiceOverlay.exe",
+{
+    "version":  "5.1.1",
+    "script_version":  "5.1.1",
+    "exe_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.1.1/StakeDiceOverlay.exe",
+    "download_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.1.1/StakeDiceOverlay.exe",
     "script_url":  "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-    "sha256":  "30b0b7c192d085831febbdac9ebb836f8c97da92bf8491004c78ef02c01f3591",
-    "notes":  "v5.1.0: Tampermonkey Overlay/Inputs/Tracker tabs, Series (1-Loss Rotate) + Wait-B/Guard, AutoSw Tier-2 Base/Steps switch, Desktop Tracker All-Bets MaxLoss/MaxWin, Horizontal Overlay scroll/layout fix, \u0026 GM cross-account Device Name + online-only Tracker."
+    "sha256":  "1d708d715213c0ff63cdd3ba9eb241d45be608cc51a8eb44695e4f9a89c62e2b",
+    "notes":  "v5.1.1: Fix UTF-8 BOM in update manifest, add single-instance Desktop Overlay focus/unhide on relaunch, and remove Expand/Collapse button."
 }

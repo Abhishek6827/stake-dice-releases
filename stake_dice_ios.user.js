@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      5.1.0
-// @description  Header tabs (Overlay/Inputs/Tracker), Series (1-Loss Rotate), Auto-Switch, All-Bets streaks, persistent profile identity, and online-only Tracker.
+// @version      5.1.1
+// @description  Header tabs (Overlay/Inputs/Tracker) without Collapse/Expand bloat, Series (1-Loss Rotate), AutoSw, All-Bets streaks, persistent profile identity, and online-only Tracker.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
 // @run-at       document-idle
@@ -24,7 +24,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '5.1.0';
+  const APP_VERSION = '5.1.1';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -1079,7 +1079,6 @@
         <button id="sd-ovr" style="background:#059669;color:#fff;border:0;border-radius:4px;padding:2px 5px;font-weight:700;cursor:pointer;">Overlay</button>
         <button id="sd-inp" style="background:#1e293b;color:#cbd5e1;border:0;border-radius:4px;padding:2px 5px;font-weight:700;cursor:pointer;">Inputs</button>
         <button id="sd-trk" style="background:#0f766e;color:#ccfbf1;border:0;border-radius:4px;padding:2px 5px;font-weight:700;cursor:pointer;">Tracker</button>
-        <button id="sd-col" style="background:#1e3a8a;color:#bfdbfe;border:0;border-radius:4px;padding:2px 4px;font-weight:700;cursor:pointer;">Col</button>
         <button id="sd-upd" style="background:#1e293b;color:#cbd5e1;border:0;border-radius:4px;padding:2px 4px;font-weight:700;cursor:pointer;">Upd</button>
         <button id="sd-hide" style="background:#1e293b;color:#93c5fd;border:0;border-radius:4px;padding:2px 4px;font-weight:700;cursor:pointer;">${cfg.hidden ? 'Show' : 'Hide'}</button>
       </div>
@@ -2398,25 +2397,15 @@
   trackerMode = activeTab === 'tracker';
 
   function applyCollapseLayout() {
+    cfg.collapsed = false;
+    if ($('sd-config-wrap')) $('sd-config-wrap').style.display = 'block';
+    if ($('sd-prev')) $('sd-prev').style.maxHeight = '95px';
     if (trackerMode || activeTab === 'inputs') {
-      $('sd-col').style.display = 'none';
       root.style.maxHeight = '92vh';
       root.style.maxHeight = '92dvh';
-      return;
-    }
-    $('sd-col').style.display = '';
-    if (cfg.collapsed) {
-      $('sd-config-wrap').style.display = 'none';
-      root.style.maxHeight = '25vh';
-      root.style.maxHeight = '25dvh';
-      $('sd-prev').style.maxHeight = 'none';
-      $('sd-col').textContent = 'Exp';
     } else {
-      $('sd-config-wrap').style.display = 'block';
-      root.style.maxHeight = '80vh';
-      root.style.maxHeight = '80dvh';
-      $('sd-prev').style.maxHeight = '95px';
-      $('sd-col').textContent = 'Col';
+      root.style.maxHeight = '82vh';
+      root.style.maxHeight = '82dvh';
     }
   }
 
@@ -2458,17 +2447,6 @@
 
   if ($('sd-ovr')) $('sd-ovr').onclick = () => setActiveTab('overlay');
   if ($('sd-inp')) $('sd-inp').onclick = () => setActiveTab('inputs');
-
-  $('sd-col').onclick = () => {
-    if (activeTab !== 'overlay') {
-      setActiveTab('overlay');
-    } else {
-      cfg.collapsed = !cfg.collapsed;
-      saveState();
-      applyCollapseLayout();
-      render();
-    }
-  };
 
   $('sd-hide').onclick = () => {
     hidden = !hidden;
