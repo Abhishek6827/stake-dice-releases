@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      5.1.1
+// @version      5.1.3
 // @description  Header tabs (Overlay/Inputs/Tracker) without Collapse/Expand bloat, Series (1-Loss Rotate), AutoSw, All-Bets streaks, persistent profile identity, and online-only Tracker.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
@@ -24,7 +24,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '5.1.1';
+  const APP_VERSION = '5.1.3';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -1775,11 +1775,31 @@
         if (snap.host_config && typeof snap.host_config === 'object') applyHostConfig(snap.host_config);
         sess.goalCompleted = false;
         sess.localGoalProfit = 0;
+        sess.lastGoalStr = cfg.profitGoal;
+        sess.goalBaseline = snap.goal_baseline !== undefined ? (parseFloat(snap.goal_baseline) || 0) : sess.sessionProfit;
         resetToTier1Step1(1);
         sess.recoveryDeficit = 0;
-        $('sd-status').textContent = snap.auto_switch_active
+        const wasWaitingAsw = Boolean(sess.waitingDeficitResume || sess.waitingHoldResume || sess.waitingGateResume || sess.waitingTurnResume);
+        sess.waitingDeficitResume = false;
+        sess.waitingHoldResume = false;
+        sess.waitingGateResume = false;
+        sess.waitingTurnResume = false;
+        const msgAsw = snap.auto_switch_active
           ? `AutoSw ACTIVE → Base ${cfg.basePrice} / ${cfg.maxSteps}s (Goal ${snap.auto_switch_target || ''})`
           : 'AutoSw COMPLETE — Restored Original Base & Steps!';
+        if (!running && !starting && !cfg.isRecovery && !snap.stop_reason && (snap.auto_switch_active || wasWaitingAsw)) {
+          const turnDevAsw = String(snap.series_turn_device_id || '');
+          if (cfg.strategy === 'multi_series' && turnDevAsw && turnDevAsw !== deviceId) {
+            sess.waitingTurnResume = true;
+            sess.seriesTurnSeq = Number(snap.series_turn_seq) || 0;
+            $('sd-status').textContent = 'WAIT-T: AutoSw rotated turn';
+          } else {
+            triggerDeficitResume = true;
+            triggerResumeMsg = `${msgAsw} Auto-starting...`;
+          }
+        } else {
+          $('sd-status').textContent = msgAsw;
+        }
       }
       if (sess.waitingTurnResume && !running) {
         if (snap.stop_reason) {
@@ -4228,8 +4248,14 @@
               if (snap.host_config && typeof snap.host_config === 'object') applyHostConfig(snap.host_config);
               sess.goalCompleted = false;
               sess.localGoalProfit = 0;
+              sess.lastGoalStr = cfg.profitGoal;
+              sess.goalBaseline = snap.goal_baseline !== undefined ? (parseFloat(snap.goal_baseline) || 0) : sess.sessionProfit;
               resetToTier1Step1(1);
               sess.recoveryDeficit = 0;
+              sess.waitingDeficitResume = false;
+              sess.waitingHoldResume = false;
+              sess.waitingGateResume = false;
+              sess.waitingTurnResume = false;
               hitMaxTierStop = false;
               rotateTurnStop = false;
               running = true;

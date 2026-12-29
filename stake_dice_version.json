@@ -1,9 +1,9 @@
 {
-    "version":  "5.1.2",
-    "script_version":  "5.1.1",
-    "exe_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.1.2/StakeDiceOverlay.exe",
-    "download_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.1.2/StakeDiceOverlay.exe",
+    "version":  "5.1.3",
+    "script_version":  "5.1.3",
+    "exe_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.1.3/StakeDiceOverlay.exe",
+    "download_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.1.3/StakeDiceOverlay.exe",
     "script_url":  "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-    "sha256":  "093bcd241c48e17c686d26ff73cf5b48d0a9d410ae7ccb7a480f0ff72e169939",
-    "notes":  "v5.1.2: Proportional scaling on resize/fullscreen, auto-fit Tracker table + All-Bets Streaks directly below table showing all online devices with zero unnecessary scrollbars."
+    "sha256":  "38248c49d9a24c2a802eb60c979d19e545c7b3eab4a4ede66bd976eb19100ece",
+    "notes":  "v5.1.3: Merged ALL-L/W streaks into main Tracker table (zero-flicker sync ticks) and fixed AutoSw peer auto-start/wait-clear."
 }
