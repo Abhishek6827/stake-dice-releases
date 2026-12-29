@@ -1,15 +1,17 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      5.0.1
-// @description  Show highest real step + price + hit count (e.g. T2S4 640(x2)) in MaxLoss across Script HUD & Desktop Host Overlay (including multi-device ties).
+// @version      5.1.0
+// @description  Header tabs (Overlay/Inputs/Tracker), Series (1-Loss Rotate), Auto-Switch, All-Bets streaks, persistent profile identity, and online-only Tracker.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
 // @run-at       document-idle
 // @updateURL    https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js
 // @downloadURL  https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js
 // @grant        GM.xmlHttpRequest
-// @grant        GM_xmlhttpRequest
+// @grant        GM_xmlHttpRequest
+// @grant        GM_getValue
+// @grant        GM_setValue
 // @connect      192.168.31.193
 // @connect      trycloudflare.com
 // @connect      *.trycloudflare.com
@@ -22,7 +24,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '5.0.1';
+  const APP_VERSION = '5.1.0';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -85,6 +87,7 @@
   const DEFAULT_SYNC_URL = 'http://192.168.31.193:18765';
   const LOCAL_SYNC_URL = 'http://127.0.0.1:18765';
   const STORAGE_KEY = 'stake_dice_hud_v2_state';
+  const PROFILE_ID_KEY = 'stake_dice_shared_identity_v1';
   const GAME_MODE_LABELS = {
     dice: 'Dice',
     roulette: 'Roulette (2-Doz)',
@@ -184,6 +187,11 @@
     lowLossTrigger: 0,
     tier2LowLossOnly: false,
     tier2GateWait: false,
+    seriesWaitB: false,
+    seriesGuard: false,
+    autoSwitchEnabled: false,
+    autoSwitchBase: '10',
+    autoSwitchSteps: 2,
     coldCapRounds: 0,
     maxSessionRounds: 0,
     switchAfterStep: 0,
@@ -224,6 +232,7 @@
     wait_b_trigger: 'Wait-B Trigger (0.1 -> Step)',
     wait_b_aa: 'Wait-B on AA (2-Loss -> Low)',
     wait_b_dynamic: 'Wait-B Dynamic (O/U + Custom)',
+    multi_series: 'Series (1-Loss Rotate)',
     dynamic_adaptive: 'Dynamic (Step + Live Guard)',
     fibonacci: 'Fibonacci (Low Risk)',
     dalembert: "D'Alembert (+1 Base)",
@@ -231,13 +240,13 @@
   };
 
   function isTieredStrat(s) {
-    return s === 'tiered_recovery' || s === 'wait_b_trigger' || s === 'wait_b_aa' || s === 'wait_b_dynamic' || s === 'dynamic_adaptive';
+    return s === 'tiered_recovery' || s === 'wait_b_trigger' || s === 'wait_b_aa' || s === 'wait_b_dynamic' || s === 'multi_series' || s === 'dynamic_adaptive';
   }
   function isScoutStrat(s) {
-    return s === 'wait_b_trigger' || s === 'wait_b_aa' || s === 'wait_b_dynamic' || s === 'dynamic_adaptive';
+    return s === 'wait_b_trigger' || s === 'wait_b_aa' || s === 'wait_b_dynamic' || s === 'multi_series' || s === 'dynamic_adaptive';
   }
   function hasStepZeroRepeat(s) {
-    return s === 'wait_b_trigger' || s === 'wait_b_dynamic';
+    return s === 'wait_b_trigger' || s === 'wait_b_dynamic' || s === 'multi_series';
   }
   function lowLossTriggerCount(c = cfg, tier = null) {
     if (normalizeGameMode(c.gameMode) === 'roulette' || !hasStepZeroRepeat(c.strategy)) return 0;
@@ -369,6 +378,31 @@
     return formatNum(twoPhase(base), dec);
   }
 
+  function loadSharedIdentity() {
+    try {
+      if (typeof GM_getValue === 'function') {
+        const raw = GM_getValue(PROFILE_ID_KEY, '');
+        if (raw) {
+          const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+          if (parsed && typeof parsed === 'object') return parsed;
+        }
+      }
+    } catch {}
+    return {};
+  }
+
+  function saveSharedIdentity(id, dName, customFlag) {
+    try {
+      if (typeof GM_setValue === 'function') {
+        GM_setValue(PROFILE_ID_KEY, JSON.stringify({
+          deviceId: String(id || ''),
+          deviceName: String(dName || ''),
+          customDeviceName: Boolean(customFlag),
+        }));
+      }
+    } catch {}
+  }
+
   function loadState() {
     try {
       return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
@@ -377,6 +411,7 @@
     }
   }
 
+  const sharedIdentity = loadSharedIdentity();
   const saved = loadState();
   const cfg = Object.assign(
     {
@@ -395,6 +430,11 @@
       holdEnabled: false,
       holdTier2Enabled: false,
       tier2GateWait: false,
+      seriesWaitB: false,
+      seriesGuard: false,
+      autoSwitchEnabled: false,
+      autoSwitchBase: RESET_DEFAULTS.autoSwitchBase,
+      autoSwitchSteps: RESET_DEFAULTS.autoSwitchSteps,
       holdAtStep: 2,
       coldCapRounds: RESET_DEFAULTS.coldCapRounds,
       maxSessionRounds: RESET_DEFAULTS.maxSessionRounds,
@@ -420,6 +460,7 @@
       collapsed: false,
       hidden: false,
       trackerMode: false,
+      activeTab: 'overlay',
       interval: RESET_DEFAULTS.interval,
       profitGoal: '0.00500000',
       stopLoss: '0',
@@ -456,6 +497,12 @@
     return cur || detectDefaultDeviceName();
   }
 
+  if (!cfg.customDeviceName && sharedIdentity.customDeviceName && sharedIdentity.deviceName) {
+    cfg.deviceName = String(sharedIdentity.deviceName).trim().slice(0, 24);
+    cfg.customDeviceName = true;
+  } else if (!cfg.deviceName && sharedIdentity.deviceName) {
+    cfg.deviceName = String(sharedIdentity.deviceName).trim().slice(0, 24);
+  }
   if (!cfg.deviceName) {
     cfg.deviceName = detectDefaultDeviceName();
   }
@@ -469,7 +516,8 @@
       }
     }).catch(() => {});
   }
-  const deviceId = saved.deviceId || `mob-${Math.random().toString(36).slice(2, 10)}`;
+  const deviceId = saved.deviceId || sharedIdentity.deviceId || `mob-${Math.random().toString(36).slice(2, 10)}`;
+  saveSharedIdentity(deviceId, cfg.deviceName, cfg.customDeviceName);
 
   const sess = Object.assign(
     {
@@ -507,6 +555,14 @@
       resets: 0,
       curLossStreak: 0,
       longestLossStreak: 0,
+      allCurLossStreak: 0,
+      allMaxLossStreak: 0,
+      allCurWinStreak: 0,
+      allMaxWinStreak: 0,
+      waitingTurnResume: false,
+      seriesTurnSeq: 0,
+      autoSwitchSeq: 0,
+      soloAutoSwOrig: null,
       maxStepTier: 0,
       maxStepNum: 0,
       maxStepBet: '',
@@ -1017,37 +1073,23 @@
   ].join(';');
 
   root.innerHTML = `
-    <div id="sd-hdr" style="display:flex;justify-content:space-between;align-items:center;background:#162238;padding:6px 8px;user-select:none;flex-shrink:0;gap:4px;">
-      <span style="color:#34d399;font-weight:700;white-space:nowrap;">Stake HUD v${APP_VERSION}</span>
-      <div style="display:flex;gap:3px;font-size:10px;">
-        <button id="sd-trk" style="background:#0f766e;color:#ccfbf1;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Tracker</button>
-        <button id="sd-col" style="background:#1e3a8a;color:#bfdbfe;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Collapse</button>
-        <button id="sd-upd" style="background:#1e293b;color:#cbd5e1;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">Upd</button>
-        <button id="sd-hide" style="background:#1e293b;color:#93c5fd;border:0;border-radius:4px;padding:2px 5px;font-weight:700;">${cfg.hidden ? 'Show' : 'Hide'}</button>
+    <div id="sd-hdr" style="display:flex;justify-content:space-between;align-items:center;background:#162238;padding:5px 6px;user-select:none;flex-shrink:0;gap:3px;">
+      <span style="color:#34d399;font-weight:700;white-space:nowrap;font-size:10.5px;">SD v${APP_VERSION}</span>
+      <div style="display:flex;gap:2px;font-size:9.5px;align-items:center;">
+        <button id="sd-ovr" style="background:#059669;color:#fff;border:0;border-radius:4px;padding:2px 5px;font-weight:700;cursor:pointer;">Overlay</button>
+        <button id="sd-inp" style="background:#1e293b;color:#cbd5e1;border:0;border-radius:4px;padding:2px 5px;font-weight:700;cursor:pointer;">Inputs</button>
+        <button id="sd-trk" style="background:#0f766e;color:#ccfbf1;border:0;border-radius:4px;padding:2px 5px;font-weight:700;cursor:pointer;">Tracker</button>
+        <button id="sd-col" style="background:#1e3a8a;color:#bfdbfe;border:0;border-radius:4px;padding:2px 4px;font-weight:700;cursor:pointer;">Col</button>
+        <button id="sd-upd" style="background:#1e293b;color:#cbd5e1;border:0;border-radius:4px;padding:2px 4px;font-weight:700;cursor:pointer;">Upd</button>
+        <button id="sd-hide" style="background:#1e293b;color:#93c5fd;border:0;border-radius:4px;padding:2px 4px;font-weight:700;cursor:pointer;">${cfg.hidden ? 'Show' : 'Hide'}</button>
       </div>
     </div>
     <div id="sd-body" style="padding:7px;flex:1;min-height:0;box-sizing:border-box;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;-webkit-overflow-scrolling:touch;display:${cfg.hidden ? 'none' : 'block'};">
       <div id="sd-main-view">
       <div id="sd-config-wrap">
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;">
-          <label>Base <input id="sd-base" value="${cfg.basePrice}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:3px;border-radius:4px;"></label>
-          <label id="sd-gmult-wrap" style="display:${isRouletteActive() ? 'none' : ''};">Game Mult <input id="sd-gmult" value="${cfg.gameMult}" style="width:100%;background:#1e293b;color:#67e8f9;border:0;padding:3px;border-radius:4px;"></label>
-          <label>Loss Mult <input id="sd-mult" value="${cfg.lossMult}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:3px;border-radius:4px;"></label>
-          <label>Max Steps <input id="sd-steps" value="${cfg.maxSteps}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:3px;border-radius:4px;"></label>
-          <label>Switch @ Step <input id="sd-swstep" value="${cfg.switchAfterStep}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:3px;border-radius:4px;"></label>
-          <label>After Mult <input id="sd-amult" value="${cfg.afterMult}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:3px;border-radius:4px;"></label>
-          <label>Reload @ Step <input id="sd-rel" value="${cfg.reloadAtStep}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:3px;border-radius:4px;"></label>
-          <label>Reload Wait(s) <input id="sd-rwait" value="${cfg.reloadWaitSec ?? 10}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:3px;border-radius:4px;"></label>
-          <label>Interval(s) <input id="sd-int" value="${cfg.interval}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:3px;border-radius:4px;"></label>
-          <label>Goal <input id="sd-goal" value="${cfg.profitGoal}" style="width:100%;background:#1e293b;color:#fbbf24;border:0;padding:3px;border-radius:4px;"></label>
-          <label>StopLoss <input id="sd-sl" value="${cfg.stopLoss}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:3px;border-radius:4px;"></label>
-          <label>Time(m) <input id="sd-time" value="${cfg.maxRunMinutes ?? '0'}" style="width:100%;background:#1e293b;color:#38bdf8;border:0;padding:3px;border-radius:4px;"></label>
-          <div style="display:flex;align-items:flex-end;">
-            <button id="sd-noreload" type="button" style="width:100%;background:${cfg.disableLoopOnReload ? '#d97706' : '#1e293b'};color:${cfg.disableLoopOnReload ? '#ffffff' : '#fbbf24'};border:1px solid #475569;padding:4px 6px;border-radius:4px;font-weight:700;cursor:pointer;">Reload Stop: ${cfg.disableLoopOnReload ? 'ON' : 'OFF'}</button>
-          </div>
-          <div style="display:flex;align-items:flex-end;">
-            <button id="sd-rec" type="button" title="Recovery Device (Standby on Deficit=0, Auto-Wake Tier 1 when Deficit>0)" style="width:100%;background:${cfg.isRecovery ? '#db2777' : '#1e293b'};color:${cfg.isRecovery ? '#ffffff' : '#f472b6'};border:1px solid ${cfg.isRecovery ? '#f472b6' : '#475569'};padding:4px 6px;border-radius:4px;font-weight:700;cursor:pointer;">Recovery: ${cfg.isRecovery ? 'ON' : 'OFF'}</button>
-          </div>
+          <button id="sd-noreload" type="button" style="width:100%;background:${cfg.disableLoopOnReload ? '#d97706' : '#1e293b'};color:${cfg.disableLoopOnReload ? '#ffffff' : '#fbbf24'};border:1px solid #475569;padding:4px 6px;border-radius:4px;font-weight:700;cursor:pointer;">Reload Stop: ${cfg.disableLoopOnReload ? 'ON' : 'OFF'}</button>
+          <button id="sd-rec" type="button" title="Recovery Device (Standby on Deficit=0, Auto-Wake Tier 1 when Deficit>0)" style="width:100%;background:${cfg.isRecovery ? '#db2777' : '#1e293b'};color:${cfg.isRecovery ? '#ffffff' : '#f472b6'};border:1px solid ${cfg.isRecovery ? '#f472b6' : '#475569'};padding:4px 6px;border-radius:4px;font-weight:700;cursor:pointer;">Recovery: ${cfg.isRecovery ? 'ON' : 'OFF'}</button>
         </div>
         <div style="display:flex;gap:6px;margin-top:4px;align-items:center;">
           <span style="color:#94a3b8;font-weight:700;">Game</span>
@@ -1080,7 +1122,15 @@
           </label>
           <button id="sd-t2ll-btn" type="button" title="Tier 2 Only LowL (ON: Tier 1 runs regular S0/Wait-B; LowL triggers on Tier 2+ only)" style="display:${(!isRouletteActive() && hasStepZeroRepeat(cfg.strategy)) ? 'inline-block' : 'none'};background:${cfg.tier2LowLossOnly ? '#b45309' : '#1e293b'};color:${cfg.tier2LowLossOnly ? '#fef3c7' : '#94a3b8'};border:1px solid #475569;padding:3px 6px;border-radius:4px;font-weight:700;cursor:pointer;">T2LL: ${cfg.tier2LowLossOnly ? 'ON' : 'OFF'}</button>
         </div>
-        <div id="sd-hold-wrap" style="display:${cfg.strategy !== 'paroli' ? 'flex' : 'none'};gap:4px;margin-top:4px;align-items:center;flex-wrap:wrap;">
+        <div id="sd-series-opts" style="display:${(!isRouletteActive() && cfg.strategy === 'multi_series') ? 'flex' : 'none'};gap:4px;margin-top:4px;align-items:center;flex-wrap:wrap;">
+          <button id="sd-serwb-btn" type="button" title="Series Wait-B: Require 1x WIN (B) Low bet before placing real bet" style="background:${cfg.seriesWaitB ? '#0f766e' : '#1e293b'};color:${cfg.seriesWaitB ? '#ccfbf1' : '#94a3b8'};border:1px solid #475569;padding:3px 6px;border-radius:4px;font-weight:700;cursor:pointer;">Wait-B: ${cfg.seriesWaitB ? 'ON' : 'OFF'}</button>
+          <button id="sd-serguard-btn" type="button" title="Series Guard: Pause real bets on Low 0.1 whenever Win% <= 70% (no warmup)" style="background:${cfg.seriesGuard ? '#b45309' : '#1e293b'};color:${cfg.seriesGuard ? '#fef3c7' : '#94a3b8'};border:1px solid #475569;padding:3px 6px;border-radius:4px;font-weight:700;cursor:pointer;">Guard<=70%: ${cfg.seriesGuard ? 'ON' : 'OFF'}</button>
+        </div>
+        <div id="sd-autosw-wrap" style="display:${isEffectiveTiered() ? 'flex' : 'none'};gap:4px;margin-top:4px;align-items:center;">
+          <button id="sd-autosw-btn" type="button" title="Auto Switch Base & Steps on Single-Device Tier 2 failure (set Goal=Deficit, restore after covered)" style="background:${cfg.autoSwitchEnabled ? '#7c3aed' : '#1e293b'};color:${cfg.autoSwitchEnabled ? '#ffffff' : '#c4b5fd'};border:1px solid #475569;padding:3px 8px;border-radius:4px;font-weight:700;cursor:pointer;">AutoSw: ${cfg.autoSwitchEnabled ? 'ON' : 'OFF'}</button>
+          <span style="color:#94a3b8;font-size:10px;">(configure Base/Steps in Inputs tab)</span>
+        </div>
+        <div id="sd-hold-wrap" style="display:${(cfg.strategy !== 'paroli' && cfg.strategy !== 'multi_series') ? 'flex' : 'none'};gap:4px;margin-top:4px;align-items:center;flex-wrap:wrap;">
           <label title="Smart Hold before Step N (e.g. 2 = hold before Step 2 after Step 0+1 lose)" style="display:flex;align-items:center;gap:2px;color:#facc15;font-weight:700;">
             Hold@ <input id="sd-holdstep" value="${cfg.holdAtStep ?? 2}" style="width:28px;background:#1e293b;color:#facc15;border:0;padding:3px;border-radius:4px;text-align:center;">
           </label>
@@ -1118,6 +1168,25 @@
       <div id="sd-status" style="color:#fbbf24;font-weight:600;margin-top:4px;font-size:11px;">Ready</div>
       <div id="sd-stats" style="background:#111c33;border-radius:6px;padding:5px;margin-top:4px;font-family:monospace;font-size:10px;line-height:1.45;"></div>
       <pre id="sd-prev" style="background:#090d16;border-radius:6px;padding:5px;margin:4px 0 0;font-size:10px;max-height:95px;overflow:auto;"></pre>
+      </div>
+      <div id="sd-inputs-view" style="display:none;">
+        <div style="color:#67e8f9;font-weight:700;margin-bottom:5px;">BET & PROGRESSION INPUTS</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;">
+          <label>Base <input id="sd-base" value="${cfg.basePrice}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:4px;border-radius:4px;"></label>
+          <label id="sd-gmult-wrap" style="display:${isRouletteActive() ? 'none' : ''};">Game Mult <input id="sd-gmult" value="${cfg.gameMult}" style="width:100%;background:#1e293b;color:#67e8f9;border:0;padding:4px;border-radius:4px;"></label>
+          <label>Loss Mult <input id="sd-mult" value="${cfg.lossMult}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:4px;border-radius:4px;"></label>
+          <label>Max Steps <input id="sd-steps" value="${cfg.maxSteps}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:4px;border-radius:4px;"></label>
+          <label>Switch @ Step <input id="sd-swstep" value="${cfg.switchAfterStep}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:4px;border-radius:4px;"></label>
+          <label>After Mult <input id="sd-amult" value="${cfg.afterMult}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:4px;border-radius:4px;"></label>
+          <label>Reload @ Step <input id="sd-rel" value="${cfg.reloadAtStep}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:4px;border-radius:4px;"></label>
+          <label>Reload Wait(s) <input id="sd-rwait" value="${cfg.reloadWaitSec ?? 10}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:4px;border-radius:4px;"></label>
+          <label>Interval(s) <input id="sd-int" value="${cfg.interval}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:4px;border-radius:4px;"></label>
+          <label>Goal <input id="sd-goal" value="${cfg.profitGoal}" style="width:100%;background:#1e293b;color:#fbbf24;border:0;padding:4px;border-radius:4px;"></label>
+          <label>StopLoss <input id="sd-sl" value="${cfg.stopLoss}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:4px;border-radius:4px;"></label>
+          <label>Time(m) <input id="sd-time" value="${cfg.maxRunMinutes ?? '0'}" style="width:100%;background:#1e293b;color:#38bdf8;border:0;padding:4px;border-radius:4px;"></label>
+          <label title="Auto-Switch temporary Base when Tier 2 fails">Sw Base <input id="sd-swbase" value="${cfg.autoSwitchBase ?? '10'}" style="width:100%;background:#1e293b;color:#c4b5fd;border:0;padding:4px;border-radius:4px;"></label>
+          <label title="Auto-Switch temporary Max Steps when Tier 2 fails">Sw Steps <input id="sd-swsteps" value="${cfg.autoSwitchSteps ?? '2'}" style="width:100%;background:#1e293b;color:#c4b5fd;border:0;padding:4px;border-radius:4px;"></label>
+        </div>
       </div>
       <div id="sd-trk-view" style="display:none;">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;gap:4px;">
@@ -1171,6 +1240,7 @@
 
   function saveState() {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ cfg, sess, deviceId })); } catch {}
+    saveSharedIdentity(deviceId, cfg.deviceName, cfg.customDeviceName);
   }
 
   const NTFY_BEACON_BASE = 'https://ntfy.sh';
@@ -1390,7 +1460,27 @@
       $('sd-t2ll-btn').style.background = t2llOnly ? '#b45309' : '#1e293b';
       $('sd-t2ll-btn').style.color = t2llOnly ? '#fef3c7' : '#94a3b8';
     }
-    if ($('sd-hold-wrap')) $('sd-hold-wrap').style.display = cfg.strategy !== 'paroli' ? 'flex' : 'none';
+    if ($('sd-hold-wrap')) $('sd-hold-wrap').style.display = (cfg.strategy !== 'paroli' && cfg.strategy !== 'multi_series') ? 'flex' : 'none';
+    if ($('sd-series-opts')) $('sd-series-opts').style.display = (!isRlt && cfg.strategy === 'multi_series') ? 'flex' : 'none';
+    if ($('sd-serwb-btn')) {
+      const wbOn = Boolean(cfg.seriesWaitB);
+      $('sd-serwb-btn').textContent = `Wait-B: ${wbOn ? 'ON' : 'OFF'}`;
+      $('sd-serwb-btn').style.background = wbOn ? '#0f766e' : '#1e293b';
+      $('sd-serwb-btn').style.color = wbOn ? '#ccfbf1' : '#94a3b8';
+    }
+    if ($('sd-serguard-btn')) {
+      const gOn = Boolean(cfg.seriesGuard);
+      $('sd-serguard-btn').textContent = `Guard<=70%: ${gOn ? 'ON' : 'OFF'}`;
+      $('sd-serguard-btn').style.background = gOn ? '#b45309' : '#1e293b';
+      $('sd-serguard-btn').style.color = gOn ? '#fef3c7' : '#94a3b8';
+    }
+    if ($('sd-autosw-wrap')) $('sd-autosw-wrap').style.display = isEffectiveTiered() ? 'flex' : 'none';
+    if ($('sd-autosw-btn')) {
+      const aswOn = Boolean(cfg.autoSwitchEnabled);
+      $('sd-autosw-btn').textContent = `AutoSw: ${aswOn ? 'ON' : 'OFF'}`;
+      $('sd-autosw-btn').style.background = aswOn ? '#7c3aed' : '#1e293b';
+      $('sd-autosw-btn').style.color = aswOn ? '#ffffff' : '#c4b5fd';
+    }
     if ($('sd-h1-btn')) {
       const h1On = Boolean(cfg.holdEnabled);
       $('sd-h1-btn').textContent = `H1: ${h1On ? 'ON' : 'OFF'}`;
@@ -1442,6 +1532,11 @@
     if (hc.hold_enabled !== undefined) { cfg.holdEnabled = Boolean(hc.hold_enabled); }
     if (hc.hold_tier2_enabled !== undefined) { cfg.holdTier2Enabled = Boolean(hc.hold_tier2_enabled); }
     if (hc.tier2_gate_wait !== undefined) { cfg.tier2GateWait = Boolean(hc.tier2_gate_wait); }
+    if (hc.series_wait_b !== undefined) { cfg.seriesWaitB = Boolean(hc.series_wait_b); }
+    if (hc.series_guard !== undefined) { cfg.seriesGuard = Boolean(hc.series_guard); }
+    if (hc.auto_switch_enabled !== undefined) { cfg.autoSwitchEnabled = Boolean(hc.auto_switch_enabled); }
+    if (hc.auto_switch_base !== undefined) { cfg.autoSwitchBase = String(hc.auto_switch_base ?? '10'); if ($('sd-swbase')) $('sd-swbase').value = cfg.autoSwitchBase; }
+    if (hc.auto_switch_steps !== undefined) { cfg.autoSwitchSteps = Math.max(1, parseInt(hc.auto_switch_steps, 10) || 2); if ($('sd-swsteps')) $('sd-swsteps').value = String(cfg.autoSwitchSteps); }
     if (hc.hold_at_step !== undefined) { cfg.holdAtStep = Math.max(1, Math.min(30, parseInt(hc.hold_at_step, 10) || 2)); if ($('sd-holdstep')) $('sd-holdstep').value = String(cfg.holdAtStep); }
     if (hc.max_tiers !== undefined) { cfg.maxTiers = Math.max(1, parseInt(hc.max_tiers, 10) || 2); $('sd-tiers').value = String(cfg.maxTiers); }
     if (hc.tier_multiplier !== undefined) { cfg.tierMult = String(hc.tier_multiplier || '').trim(); $('sd-tmult').value = cfg.tierMult; }
@@ -1571,6 +1666,7 @@
         sess.waitingDeficitResume = false;
         sess.waitingHoldResume = false;
         sess.waitingGateResume = false;
+        sess.waitingTurnResume = false;
         sess.recArmed = false;
         sess.reloadWatchdogActive = false;
         sess.autoResumeAfterReload = false;
@@ -1583,6 +1679,19 @@
       }
       saveState();
       if (remCmd === 'START' && !running && !starting && !sess.recArmed) {
+        const turnDevS = String(snap.series_turn_device_id || '');
+        const turnSeqS = Number(snap.series_turn_seq) || 0;
+        if (cfg.strategy === 'multi_series' && turnDevS) {
+          sess.seriesTurnSeq = turnSeqS;
+          if (turnDevS !== deviceId) {
+            sess.waitingTurnResume = true;
+            $('sd-status').textContent = "WAIT-T: Peer's turn in Series mode";
+            saveState();
+            if (trackerMode) renderTracker();
+            return true;
+          }
+          applySeriesTurnAssigned(Number(snap.series_tier) || 1, Number(snap.series_step), String(snap.series_tier_loss_accum || '0'));
+        }
         $('sd-start').click();
         return true;
       }
@@ -1617,8 +1726,9 @@
           currentStep: resetMinStep, tier: 1, waitingForB: false, waitingLowLoss: false, entryLowLossStreak: 0, entryLowConsecB: 0, scoutWinsRemaining: 0, scoutWinsTarget: 0, aaLossStreak: 0,
           rollingOutcomes: [], winBrakeActive: false, rollSide: 'over', sideRoundCount: 0, sideLastFlipActiveSec: 0, peakGoalProfit: 0, patTag: '', preSplitStrategy: '',
           tierLossAccum: 0, recoveryDeficit: 0,
-          holdStreakLoss: 0, holdUnlockedStep: 0, lastHoldPostMax: false, waitingHoldResume: false, waitingGateResume: false,
+          holdStreakLoss: 0, holdUnlockedStep: 0, lastHoldPostMax: false, waitingHoldResume: false, waitingGateResume: false, waitingTurnResume: false, seriesTurnSeq: 0, autoSwitchSeq: 0, soloAutoSwOrig: null,
           rounds: 0, wins: 0, losses: 0, resets: 0, curLossStreak: 0, longestLossStreak: 0,
+          allCurLossStreak: 0, allMaxLossStreak: 0, allCurWinStreak: 0, allMaxWinStreak: 0,
           maxStepTier: 0, maxStepNum: 0, maxStepBet: '', maxStepHits: 0,
           activeSeconds: 0, warmupElapsedSec: 0, timerBaseline: 0, timerCompleted: false, lastTimerStr: '', sessionProfit: 0, goalBaseline: 0, goalCompleted: false, lastGoalStr: '',
           startBalance: findLiveBalanceStr() || '', liveBalance: findLiveBalanceStr() || '',
@@ -1657,6 +1767,41 @@
       }
       if (!sess.waitingGateResume && !running) {
         sess.gateWaitSeq = Math.max(Number(sess.gateWaitSeq) || 0, Number(snap.gate_wait_release_seq) || 0);
+      }
+      const aswSeqS = Number(snap.auto_switch_seq) || 0;
+      if (aswSeqS < (Number(sess.autoSwitchSeq) || 0)) {
+        sess.autoSwitchSeq = aswSeqS;
+      } else if (aswSeqS > (Number(sess.autoSwitchSeq) || 0)) {
+        sess.autoSwitchSeq = aswSeqS;
+        if (snap.host_config && typeof snap.host_config === 'object') applyHostConfig(snap.host_config);
+        sess.goalCompleted = false;
+        sess.localGoalProfit = 0;
+        resetToTier1Step1(1);
+        sess.recoveryDeficit = 0;
+        $('sd-status').textContent = snap.auto_switch_active
+          ? `AutoSw ACTIVE → Base ${cfg.basePrice} / ${cfg.maxSteps}s (Goal ${snap.auto_switch_target || ''})`
+          : 'AutoSw COMPLETE — Restored Original Base & Steps!';
+      }
+      if (sess.waitingTurnResume && !running) {
+        if (snap.stop_reason) {
+          sess.waitingTurnResume = false;
+          saveState();
+        } else {
+          const turnDev = String(snap.series_turn_device_id || '');
+          const turnSeq = Number(snap.series_turn_seq) || 0;
+          if (turnSeq < (Number(sess.seriesTurnSeq) || 0)) sess.seriesTurnSeq = turnSeq;
+          if (!snap.series_running && cfg.strategy !== 'multi_series') {
+            sess.waitingTurnResume = false;
+            saveState();
+          } else if (turnDev === deviceId && turnSeq > (Number(sess.seriesTurnSeq) || 0)) {
+            sess.waitingTurnResume = false;
+            sess.seriesTurnSeq = turnSeq;
+            applySeriesTurnAssigned(Number(snap.series_tier) || 1, Number(snap.series_step), String(snap.series_tier_loss_accum || '0'));
+            saveState();
+            triggerDeficitResume = true;
+            triggerResumeMsg = `YOUR TURN! Series T${sess.tier} S${sess.currentStep}...`;
+          }
+        }
       }
       if (sess.waitingGateResume && !running) {
         if (snap.stop_reason) {
@@ -1819,6 +1964,12 @@
 
   function isWaitBTriggerWinGateBlocked() {
     if (isRouletteActive()) return false;
+    if (cfg.strategy === 'multi_series') {
+      if (!cfg.seriesGuard) return false;
+      const { r, w } = soloWinStatsForGate();
+      if (r <= 0) return true;
+      return (w * 100) <= (WAIT_B_TRIGGER_WIN_GATE_PCT * r);
+    }
     if (cfg.strategy !== 'wait_b_trigger' && lowLossTriggerCount(cfg, sess.tier) <= 0) return false;
     const { r, w } = soloWinStatsForGate();
     if (r < WAIT_B_TRIGGER_WARMUP_ROUNDS) return true;
@@ -1945,6 +2096,7 @@
       return (sess.tier >= 2 || sess.currentStep >= 3) ? 2 : 1;
     }
     if (cfg.strategy === 'wait_b_trigger') return 1;
+    if (cfg.strategy === 'multi_series') return cfg.seriesWaitB ? 1 : 0;
     if (cfg.strategy === 'wait_b_aa') {
       sess.aaLossStreak = (Number(sess.aaLossStreak) || 0) + 1;
       if (sess.aaLossStreak >= 2) {
@@ -2091,8 +2243,42 @@
     armScout(requiredScoutAfterLoss());
   }
 
+  function recordAllOutcomeStreak(won) {
+    if (won) {
+      sess.allCurWinStreak = (Number(sess.allCurWinStreak) || 0) + 1;
+      sess.allCurLossStreak = 0;
+      sess.allMaxWinStreak = Math.max(Number(sess.allMaxWinStreak) || 0, sess.allCurWinStreak);
+    } else {
+      sess.allCurLossStreak = (Number(sess.allCurLossStreak) || 0) + 1;
+      sess.allCurWinStreak = 0;
+      sess.allMaxLossStreak = Math.max(Number(sess.allMaxLossStreak) || 0, sess.allCurLossStreak);
+    }
+  }
+
+  function applySeriesTurnAssigned(targetTier = 1, targetStep = 0, targetAccum = '0') {
+    const maxT = Math.max(1, parseInt(cfg.maxTiers || '2', 10) || 2);
+    const tEff = Math.max(1, Math.min(maxT, parseInt(targetTier || 1, 10) || 1));
+    sess.tier = tEff;
+    const initS = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, tEff, cfg.enableTier2StepZero);
+    const maxS = effectiveMaxSteps(cfg, tEff);
+    const sIn = (targetStep === undefined || targetStep === null || Number.isNaN(Number(targetStep))) ? initS : Number(targetStep);
+    sess.currentStep = Math.max(initS, Math.min(maxS, sIn | 0));
+    sess.tierLossAccum = tEff <= 1 ? Math.max(0, parseFloat(targetAccum) || 0) : 0;
+    sess.aaLossStreak = 0;
+    armScout(0);
+    sess.entryLowLossStreak = 0;
+    sess.entryLowConsecB = 0;
+    sess.waitingLowLoss = false;
+    if (sess.currentStep <= initS && lowLossTriggerCount(cfg, tEff) > 0) {
+      armLowLossEntry();
+    } else if (cfg.strategy === 'multi_series' && cfg.seriesWaitB) {
+      armScout(1);
+    }
+    ensureWaitBTriggerGate();
+  }
+
   function enterTier2FromDeficit(targetTier = 2) {
-    if (!isEffectiveTiered(cfg)) return false;
+    if (!isEffectiveTiered(cfg) || cfg.strategy === 'multi_series') return false;
     const maxT = Math.max(1, parseInt(cfg.maxTiers || '2', 10) || 2);
     const tgt = Math.min(maxT, Math.max(2, parseInt(targetTier || 2, 10) || 2));
     const curT = Math.max(1, sess.tier | 0);
@@ -2207,8 +2393,12 @@
     checkScriptUpdate(false);
   };
 
+  let activeTab = String(cfg.activeTab || (trackerMode ? 'tracker' : 'overlay')).toLowerCase();
+  if (activeTab !== 'inputs' && activeTab !== 'tracker') activeTab = 'overlay';
+  trackerMode = activeTab === 'tracker';
+
   function applyCollapseLayout() {
-    if (trackerMode) {
+    if (trackerMode || activeTab === 'inputs') {
       $('sd-col').style.display = 'none';
       root.style.maxHeight = '92vh';
       root.style.maxHeight = '92dvh';
@@ -2220,30 +2410,64 @@
       root.style.maxHeight = '25vh';
       root.style.maxHeight = '25dvh';
       $('sd-prev').style.maxHeight = 'none';
-      $('sd-col').textContent = 'Expand';
+      $('sd-col').textContent = 'Exp';
     } else {
       $('sd-config-wrap').style.display = 'block';
       root.style.maxHeight = '80vh';
       root.style.maxHeight = '80dvh';
       $('sd-prev').style.maxHeight = '95px';
-      $('sd-col').textContent = 'Collapse';
+      $('sd-col').textContent = 'Col';
     }
   }
 
-  $('sd-col').onclick = () => {
-    if (trackerMode) {
-      trackerMode = false;
-      cfg.trackerMode = false;
-      $('sd-trk-view').style.display = 'none';
-      $('sd-main-view').style.display = 'block';
-      $('sd-trk').textContent = 'Tracker';
-      $('sd-trk').style.background = '#0f766e';
-    } else {
-      cfg.collapsed = !cfg.collapsed;
+  function setActiveTab(nextTab) {
+    activeTab = (nextTab === 'inputs' || nextTab === 'tracker') ? nextTab : 'overlay';
+    trackerMode = activeTab === 'tracker';
+    cfg.activeTab = activeTab;
+    cfg.trackerMode = trackerMode;
+    if (hidden) {
+      hidden = false;
+      cfg.hidden = false;
+      $('sd-body').style.display = 'block';
+      $('sd-hide').textContent = 'Hide';
     }
     saveState();
+    if ($('sd-main-view')) $('sd-main-view').style.display = activeTab === 'overlay' ? 'block' : 'none';
+    if ($('sd-inputs-view')) $('sd-inputs-view').style.display = activeTab === 'inputs' ? 'block' : 'none';
+    if ($('sd-trk-view')) $('sd-trk-view').style.display = activeTab === 'tracker' ? 'block' : 'none';
+    if ($('sd-ovr')) {
+      $('sd-ovr').style.background = activeTab === 'overlay' ? '#059669' : '#1e293b';
+      $('sd-ovr').style.color = activeTab === 'overlay' ? '#fff' : '#cbd5e1';
+    }
+    if ($('sd-inp')) {
+      $('sd-inp').style.background = activeTab === 'inputs' ? '#059669' : '#1e293b';
+      $('sd-inp').style.color = activeTab === 'inputs' ? '#fff' : '#cbd5e1';
+    }
+    if ($('sd-trk')) {
+      $('sd-trk').style.background = activeTab === 'tracker' ? '#059669' : '#0f766e';
+      $('sd-trk').style.color = activeTab === 'tracker' ? '#fff' : '#ccfbf1';
+    }
     applyCollapseLayout();
-    render();
+    if (trackerMode) {
+      renderTracker();
+      refreshTrackerNow();
+    } else {
+      render();
+    }
+  }
+
+  if ($('sd-ovr')) $('sd-ovr').onclick = () => setActiveTab('overlay');
+  if ($('sd-inp')) $('sd-inp').onclick = () => setActiveTab('inputs');
+
+  $('sd-col').onclick = () => {
+    if (activeTab !== 'overlay') {
+      setActiveTab('overlay');
+    } else {
+      cfg.collapsed = !cfg.collapsed;
+      saveState();
+      applyCollapseLayout();
+      render();
+    }
   };
 
   $('sd-hide').onclick = () => {
@@ -2288,10 +2512,12 @@
     let qs = `room=${encodeURIComponent(cfg.syncRoom || 'default')}&device_id=${encodeURIComponent(deviceId)}&device_name=${encodeURIComponent(getDeviceDisplayName())}`;
     if (runFlag !== null) qs += `&running=${runFlag ? '1' : '0'}`;
     if (waitDefFlag !== null) qs += `&wait_def=${waitDefFlag ? '1' : '0'}`;
-    qs += `&wait_hold=${sess.waitingHoldResume ? '1' : '0'}&wait_gate=${sess.waitingGateResume ? '1' : '0'}`;
+    qs += `&wait_hold=${sess.waitingHoldResume ? '1' : '0'}&wait_gate=${sess.waitingGateResume ? '1' : '0'}&wait_turn=${sess.waitingTurnResume ? '1' : '0'}`;
     qs += `&is_recovery=${isRec ? '1' : '0'}&rec_wait=${isRWait ? '1' : '0'}`;
     qs += `&balance=${encodeURIComponent(b.live)}&start_bal=${encodeURIComponent(b.start)}`;
     qs += `&dev_rounds=${Number(sess.localRounds) || 0}&dev_wins=${Number(sess.localWins) || 0}&dev_losses=${Number(sess.localLosses) || 0}`;
+    qs += `&all_max_loss=${Number(sess.allMaxLossStreak) || 0}&all_cur_loss=${Number(sess.allCurLossStreak) || 0}`;
+    qs += `&all_max_win=${Number(sess.allMaxWinStreak) || 0}&all_cur_win=${Number(sess.allCurWinStreak) || 0}`;
     qs += `&step=${m.step}&tier=${m.tier}&step_bet=${encodeURIComponent(m.step_bet)}&wait_b=${m.wait_b ? '1' : '0'}`;
     qs += `&gate_state=${encodeURIComponent(getGateState() || 'run')}`;
     qs += `&ll_info=${encodeURIComponent(getLowLossInfo())}`;
@@ -2313,7 +2539,7 @@
     const useSync = syncOnline && cfg.syncUrl && latestSnap && latestSnap.ok && Array.isArray(latestSnap.device_tracker);
     const mOff = getLocalStepMeta();
     const rows = useSync
-      ? latestSnap.device_tracker.filter((r) => !r.is_host)
+      ? latestSnap.device_tracker.filter((r) => r.online && !r.is_host)
       : [{
           device_id: deviceId,
           device_name: getDeviceDisplayName(),
@@ -2325,6 +2551,7 @@
           wait_def: Boolean(sess.waitingDeficitResume),
           wait_hold: Boolean(sess.waitingHoldResume),
           wait_gate: Boolean(sess.waitingGateResume),
+          wait_turn: Boolean(sess.waitingTurnResume),
           step: mOff.step,
           tier: mOff.tier,
           step_bet: mOff.step_bet,
@@ -2403,10 +2630,11 @@
       else if (r.running && gsR === 'gate') { stLbl = 'GATE<=70'; stCol = '#fbbf24'; }
       else if (r.running && gsR === 'lowl') { stLbl = llDisp ? `LOW-L ${llDisp}` : 'LOW-L'; stCol = '#facc15'; }
       else if (r.running && gsR === 'lowb') { stLbl = llDisp ? `LL ${llDisp}` : 'LL→B'; stCol = '#2dd4bf'; }
-      else if (r.running) { stLbl = 'RUN'; stCol = '#34d399'; }
+      else if (r.running) { stLbl = (useSync && latestSnap.series_turn_device_id === r.device_id) ? 'TURN' : 'RUN'; stCol = '#34d399'; }
       else if (r.wait_def) { stLbl = 'WAIT-D'; stCol = '#fb923c'; }
       else if (r.wait_gate) { stLbl = 'WAIT-G'; stCol = '#fbbf24'; }
       else if (r.wait_hold) { const hr = esc(String(r.hold_rem || '').trim()); stLbl = hr ? `WAIT-H(${hr})` : 'WAIT-H'; stCol = '#facc15'; }
+      else if (r.wait_turn) { stLbl = 'WAIT-T'; stCol = '#facc15'; }
       else if (r.rec_wait) { stLbl = 'REC-WAIT'; stCol = '#fbbf24'; }
       const sb = esc(r.start_balance || '-');
       const lb = esc(r.balance || '-');
@@ -2453,27 +2681,7 @@
   }
 
   $('sd-trk').onclick = () => {
-    trackerMode = !trackerMode;
-    cfg.trackerMode = trackerMode;
-    saveState();
-    if (trackerMode && hidden) {
-      hidden = false;
-      cfg.hidden = false;
-      saveState();
-      $('sd-body').style.display = 'block';
-      $('sd-hide').textContent = 'Hide';
-    }
-    $('sd-main-view').style.display = trackerMode ? 'none' : 'block';
-    $('sd-trk-view').style.display = trackerMode ? 'block' : 'none';
-    $('sd-trk').textContent = trackerMode ? 'Overlay' : 'Tracker';
-    $('sd-trk').style.background = trackerMode ? '#059669' : '#0f766e';
-    applyCollapseLayout();
-    if (trackerMode) {
-      renderTracker();
-      refreshTrackerNow();
-    } else {
-      render();
-    }
+    setActiveTab(trackerMode ? 'overlay' : 'tracker');
   };
   $('sd-trk-name').onclick = () => {
     const next = prompt('Tracker Device Name (blank = auto):', getDeviceDisplayName());
@@ -2528,6 +2736,8 @@
     cfg.reloadAtStep = Math.max(0, parseInt($('sd-rel').value || '0', 10) || 0);
     cfg.reloadWaitSec = Math.max(0, Math.min(600, parseFloat($('sd-rwait').value || '10') || 0));
     cfg.maxRunMinutes = String(($('sd-time') ? $('sd-time').value : cfg.maxRunMinutes) ?? '0').trim() || '0';
+    cfg.autoSwitchBase = String(($('sd-swbase') ? $('sd-swbase').value : cfg.autoSwitchBase) || '10').trim() || '10';
+    cfg.autoSwitchSteps = Math.max(1, parseInt(($('sd-swsteps') ? $('sd-swsteps').value : cfg.autoSwitchSteps) || '2', 10) || 2);
     cfg.interval = Math.max(0.4, parseFloat($('sd-int').value || '2.0') || 2.0);
     cfg.profitGoal = $('sd-goal').value.trim() || '0';
     cfg.stopLoss = $('sd-sl').value.trim() || '0';
@@ -2556,7 +2766,7 @@
     saveState();
   };
 
-  ['sd-base', 'sd-gmult', 'sd-mult', 'sd-steps', 'sd-t2steps', 'sd-tiers', 'sd-tmult', 'sd-low', 'sd-lowloss', 'sd-holdstep', 'sd-coldcap', 'sd-maxrnd', 'sd-swstep', 'sd-amult', 'sd-sidemode', 'sd-sideval', 'sd-dstep', 'sd-dpayout', 'sd-dmult', 'sd-flip', 'sd-brake', 'sd-jit', 'sd-trail', 'sd-rel', 'sd-rwait', 'sd-time', 'sd-int', 'sd-goal', 'sd-sl', 'sd-strat', 'sd-game', 'sd-room'].forEach((id) => {
+  ['sd-base', 'sd-gmult', 'sd-mult', 'sd-steps', 'sd-t2steps', 'sd-tiers', 'sd-tmult', 'sd-low', 'sd-lowloss', 'sd-holdstep', 'sd-coldcap', 'sd-maxrnd', 'sd-swstep', 'sd-amult', 'sd-sidemode', 'sd-sideval', 'sd-dstep', 'sd-dpayout', 'sd-dmult', 'sd-flip', 'sd-brake', 'sd-jit', 'sd-trail', 'sd-rel', 'sd-rwait', 'sd-time', 'sd-swbase', 'sd-swsteps', 'sd-int', 'sd-goal', 'sd-sl', 'sd-strat', 'sd-game', 'sd-room'].forEach((id) => {
     const el = $(id);
     if (!el) return;
     el.addEventListener('change', syncInputs);
@@ -2627,6 +2837,31 @@
   if ($('sd-t2gw-btn')) {
     $('sd-t2gw-btn').onclick = () => {
       cfg.tier2GateWait = !Boolean(cfg.tier2GateWait);
+      applyGameModeVisibility();
+      saveState();
+      render();
+    };
+  }
+  if ($('sd-serwb-btn')) {
+    $('sd-serwb-btn').onclick = () => {
+      cfg.seriesWaitB = !Boolean(cfg.seriesWaitB);
+      applyGameModeVisibility();
+      saveState();
+      render();
+    };
+  }
+  if ($('sd-serguard-btn')) {
+    $('sd-serguard-btn').onclick = () => {
+      cfg.seriesGuard = !Boolean(cfg.seriesGuard);
+      ensureWaitBTriggerGate();
+      applyGameModeVisibility();
+      saveState();
+      render();
+    };
+  }
+  if ($('sd-autosw-btn')) {
+    $('sd-autosw-btn').onclick = () => {
+      cfg.autoSwitchEnabled = !Boolean(cfg.autoSwitchEnabled);
       applyGameModeVisibility();
       saveState();
       render();
@@ -2891,9 +3126,10 @@
     const tLim = timerLimitSec();
     const tLabel = tLim > 0 ? ` | Tmr: ${formatDuration(Math.min(tLim, timerElapsedSec(curAct, running ? null : cfg.maxRunMinutes)))}/${formatDuration(tLim)}` : '';
     const effMaxSteps = effectiveMaxSteps(cfg, effTier);
+    const allLwTxt = `AllL/W:${Number(sess.allMaxLossStreak) || 0}/${Number(sess.allMaxWinStreak) || 0}`;
     const nextStatsHtml =
       `Step: ${sess.currentStep}/${effMaxSteps}${tag}${payTag}${sideTag}${rTag} | Next: ${nextBet}<br>` +
-      `R:${sess.rounds} W:${sess.wins} L:${sess.losses} | MaxLoss:${formatMaxStepLabel()}<br>` +
+      `R:${sess.rounds} W:${sess.wins} L:${sess.losses} | MaxLoss:${formatMaxStepLabel()} | ${allLwTxt}<br>` +
       `Active: ${formatDuration(curAct)}${tLabel} | ${pLabel}: ${sess.sessionProfit >= 0 ? '+' : ''}${formatNum(sess.sessionProfit, dec)}<br>` +
       `Goal Rem: ${goal > 0 ? formatNum(rem, dec) : 'Off'}${deficitLine}`;
     if (nextStatsHtml !== lastStatsHtml) {
@@ -2955,6 +3191,8 @@
       rollingOutcomes: [], winBrakeActive: false, rollSide: 'over', sideRoundCount: 0, sideLastFlipActiveSec: 0, peakGoalProfit: 0, patTag: '', preSplitStrategy: '',
       tierLossAccum: 0, recoveryDeficit: 0,
       rounds: 0, wins: 0, losses: 0, resets: 0, curLossStreak: 0, longestLossStreak: 0,
+      allCurLossStreak: 0, allMaxLossStreak: 0, allCurWinStreak: 0, allMaxWinStreak: 0,
+      waitingTurnResume: false, seriesTurnSeq: 0, autoSwitchSeq: 0, soloAutoSwOrig: null,
       maxStepTier: 0, maxStepNum: 0, maxStepBet: '', maxStepHits: 0,
       activeSeconds: 0, warmupElapsedSec: 0, timerBaseline: 0, timerCompleted: false, lastTimerStr: '', sessionProfit: 0, goalBaseline: 0, goalCompleted: false, lastGoalStr: '',
       startBalance: resetBal, liveBalance: resetBal,
@@ -3180,6 +3418,7 @@
       let evPayout = isScout ? '1' : '1.5';
 
       if (isScout) {
+        recordAllOutcomeStreak(dHit > 0);
         sess.rounds += 1;
         sess.localRounds = (Number(sess.localRounds) || 0) + 1;
         if (dHit > 0) {
@@ -3212,6 +3451,7 @@
         sess.localRounds = (Number(sess.localRounds) || 0) + 1;
         recordMaxStepHit(isEffectiveTiered(cfg) ? Math.max(1, sess.tier | 0) : 1, played, totalStakeStr);
         if (dHit === 0) {
+          recordAllOutcomeStreak(false);
           // 0 landed on 2-Dozen spin: repeat SAME step & SAME dozens, count -2P loss
           sess.losses += 1;
           sess.localLosses = (Number(sess.localLosses) || 0) + 1;
@@ -3233,6 +3473,7 @@
         } else {
           sess.stepHits[played] = (sess.stepHits[played] || 0) + 1;
           const won = activeDozens.includes(dHit);
+          recordAllOutcomeStreak(won);
           updateRollingBrake(won);
           evWon = won;
           if (won) {
@@ -3349,6 +3590,10 @@
           max_step_num: Number(sess.maxStepNum) || 0,
           max_step_bet: String(sess.maxStepBet || ''),
           max_step_hits: Number(sess.maxStepHits) || 0,
+          all_max_loss: Number(sess.allMaxLossStreak) || 0,
+          all_cur_loss: Number(sess.allCurLossStreak) || 0,
+          all_max_win: Number(sess.allMaxWinStreak) || 0,
+          all_cur_win: Number(sess.allCurWinStreak) || 0,
           profit_goal: cfg.profitGoal || '0',
           stop_loss: cfg.stopLoss || '0',
           timer_limit: timerLimitSec(),
@@ -3593,9 +3838,11 @@
       let deficitDelta = 0;
       let hitMaxTierStop = false;
       let enterHoldStop = false;
+      let rotateTurnStop = false;
       let holdPostMax = false;
       let holdLossEv = 0;
 
+      recordAllOutcomeStreak(after.isWin);
       if (isLowLossRound) {
         const llN = lowLossTriggerCount(cfg, sess.tier);
         sess.rounds += 1;
@@ -3812,7 +4059,7 @@
                   sess.tierLossAccum = 0;
                   sess.holdStreakLoss = 0;
                   sess.holdUnlockedStep = 0;
-                  if (sess.tier >= maxTiers || hasPeers) {
+                  if (sess.tier >= maxTiers || (hasPeers && cfg.strategy !== 'multi_series')) {
                     hitMaxTierStop = true;
                     sess.currentStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, 1, cfg.enableTier2StepZero);
                   } else {
@@ -3829,6 +4076,7 @@
                 const hStepPm = holdStepForTier(cfg, sess.tier);
                 if (
                   hasPeers &&
+                  cfg.strategy !== 'multi_series' &&
                   hStepPm > effMax &&
                   (played + 1) >= hStepPm &&
                   (played + 1) > (Number(sess.holdUnlockedStep) || 0)
@@ -3838,7 +4086,7 @@
                 } else {
                   sess.holdStreakLoss = 0;
                   sess.holdUnlockedStep = 0;
-                  if (sess.tier >= maxTiers || hasPeers) {
+                  if (sess.tier >= maxTiers || (hasPeers && cfg.strategy !== 'multi_series')) {
                     hitMaxTierStop = true;
                     sess.currentStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, sess.tier, cfg.enableTier2StepZero);
                   } else {
@@ -3852,6 +4100,7 @@
             const hStep = holdStepForTier(cfg, sess.tier);
             if (
               hasPeers &&
+              cfg.strategy !== 'multi_series' &&
               !hitMaxTierStop &&
               !tierTransitioned &&
               hStep > 0 &&
@@ -3875,6 +4124,9 @@
                 sess.waitingLowLoss = false;
                 armScout(requiredScoutAfterLoss());
               }
+            }
+            if (cfg.strategy === 'multi_series' && hasPeers && !hitMaxTierStop) {
+              rotateTurnStop = true;
             }
           } else {
             if (played >= cfg.maxSteps) {
@@ -3920,6 +4172,12 @@
         sess.reloadWatchdogActive = false;
         sess.autoResumeAfterReload = false;
         $('sd-status').textContent = `WAIT-H: Hold before Step ${sess.currentStep} (Loss ${formatNum(holdLossEv, dec)})`;
+      } else if (rotateTurnStop) {
+        commitActiveElapsed(true);
+        running = false;
+        sess.reloadWatchdogActive = false;
+        sess.autoResumeAfterReload = false;
+        $('sd-status').textContent = `WAIT-T: 1 loss → rotate T${sess.tier} S${sess.currentStep}`;
       }
 
       let syncHandledStop = false;
@@ -3938,8 +4196,10 @@
           strategy: cfg.strategy,
           deficit_delta: String(deficitDelta),
           tier1_fail_loss: String(tier1FailLoss),
+          tier_loss_accum: String(sess.tierLossAccum || 0),
           hit_max_tier: hitMaxTierStop,
           enter_hold: enterHoldStop,
+          rotate_turn: rotateTurnStop,
           post_max_hold: Boolean(holdPostMax),
           profit_skip: Boolean(isScoutRound),
           hold_loss: String(holdLossEv),
@@ -3958,15 +4218,24 @@
           max_step_num: Number(sess.maxStepNum) || 0,
           max_step_bet: String(sess.maxStepBet || ''),
           max_step_hits: Number(sess.maxStepHits) || 0,
+          all_max_loss: Number(sess.allMaxLossStreak) || 0,
+          all_cur_loss: Number(sess.allCurLossStreak) || 0,
+          all_max_win: Number(sess.allMaxWinStreak) || 0,
+          all_cur_win: Number(sess.allCurWinStreak) || 0,
+          auto_switch_enabled: Boolean(cfg.autoSwitchEnabled),
+          auto_switch_base: String(cfg.autoSwitchBase || '10'),
+          auto_switch_steps: Number(cfg.autoSwitchSteps) || 2,
+          base_price: cfg.basePrice,
+          max_steps: cfg.maxSteps,
           profit_goal: cfg.profitGoal || '0',
           stop_loss: cfg.stopLoss || '0',
           timer_limit: timerLimitSec(),
           timer_elapsed: timerLimitSec() > 0 ? Math.min(timerLimitSec(), timerElapsedSec(currentActiveSec(), running ? null : cfg.maxRunMinutes)) : 0,
           decimals: dec,
         };
-        if (hitMaxTierStop || enterHoldStop || cfg.isRecovery || (sess.tier >= 2 && hasOtherOnlinePeers())) {
+        if (hitMaxTierStop || enterHoldStop || rotateTurnStop || cfg.strategy === 'multi_series' || cfg.isRecovery || (sess.tier >= 2 && hasOtherOnlinePeers())) {
           let snap = await gmJson(`${cfg.syncUrl}/sync/event`, 'POST', evPayload, 2500);
-          if ((!snap || !snap.ok) && (hitMaxTierStop || enterHoldStop)) {
+          if ((!snap || !snap.ok) && (hitMaxTierStop || enterHoldStop || rotateTurnStop)) {
             await bgSleep(350);
             snap = await gmJson(`${cfg.syncUrl}/sync/event`, 'POST', evPayload, 3000);
           }
@@ -3974,7 +4243,40 @@
             eventClrSeq = Number(snap.deficit_cleared_seq) || 0;
             eventStopReason = String(snap.stop_reason || '');
             const uDefEv = parseFloat(snap.universal_deficit) || 0;
-            if (hitMaxTierStop) {
+            const aswEvSeq = Number(snap.auto_switch_seq) || 0;
+            const aswEvChanged = aswEvSeq > (Number(sess.autoSwitchSeq) || 0);
+            if (aswEvChanged) {
+              sess.autoSwitchSeq = aswEvSeq;
+              if (snap.host_config && typeof snap.host_config === 'object') applyHostConfig(snap.host_config);
+              sess.goalCompleted = false;
+              sess.localGoalProfit = 0;
+              resetToTier1Step1(1);
+              sess.recoveryDeficit = 0;
+              hitMaxTierStop = false;
+              rotateTurnStop = false;
+              running = true;
+              if (cfg.strategy === 'multi_series' && snap.series_turn_device_id && snap.series_turn_device_id !== deviceId) {
+                sess.waitingTurnResume = true;
+                sess.seriesTurnSeq = Number(snap.series_turn_seq) || 0;
+                running = false;
+                rotateTurnStop = true;
+                $('sd-status').textContent = 'WAIT-T: AutoSw rotated turn';
+              } else {
+                $('sd-status').textContent = snap.auto_switch_active
+                  ? `AutoSw ACTIVE → Base ${cfg.basePrice} / ${cfg.maxSteps}s (Goal ${snap.auto_switch_target || ''})`
+                  : 'AutoSw COMPLETE — Restored Original Base & Steps!';
+              }
+            } else if (rotateTurnStop) {
+              const tDevEv = String(snap.series_turn_device_id || '');
+              if (!tDevEv || tDevEv === deviceId) {
+                rotateTurnStop = false;
+                running = true;
+              } else {
+                sess.seriesTurnSeq = Number(snap.series_turn_seq) || 0;
+                sess.waitingTurnResume = true;
+                running = false;
+              }
+            } else if (hitMaxTierStop) {
               // Anchor wait sequences BEFORE arming waitingDeficitResume & calling applyUniversalSnapshot
               sess.deficitWaitSeq = eventClrSeq;
               sess.deficitWakeSeq = Math.max(Number(sess.deficitWakeSeq) || 0, Number(snap.wake_seq) || 0);
@@ -3995,6 +4297,9 @@
           } else if (enterHoldStop) {
             sess.waitingHoldResume = false;
             $('sd-status').textContent = `WAIT-H paused (Sync offline)`;
+          } else if (rotateTurnStop) {
+            sess.waitingTurnResume = false;
+            $('sd-status').textContent = `WAIT-T paused (Sync offline)`;
           }
           syncHandledStop = applyUniversalSnapshot(snap, true);
         } else {
@@ -4006,6 +4311,43 @@
             }
           });
         }
+      } else if (!cfg.syncUrl && cfg.autoSwitchEnabled) {
+        if (hitMaxTierStop && (sess.tier | 0) >= 2 && !sess.soloAutoSwOrig) {
+          const defGoal = formatNum(sess.recoveryDeficit, dec);
+          sess.soloAutoSwOrig = { basePrice: cfg.basePrice, maxSteps: cfg.maxSteps, profitGoal: cfg.profitGoal };
+          cfg.basePrice = String(cfg.autoSwitchBase || '10');
+          cfg.maxSteps = Math.max(1, parseInt(cfg.autoSwitchSteps || '2', 10) || 2);
+          cfg.profitGoal = defGoal;
+          if ($('sd-base')) $('sd-base').value = cfg.basePrice;
+          if ($('sd-steps')) $('sd-steps').value = String(cfg.maxSteps);
+          if ($('sd-goal')) $('sd-goal').value = cfg.profitGoal;
+          sess.goalBaseline = sess.sessionProfit;
+          sess.goalCompleted = false;
+          sess.lastGoalStr = defGoal;
+          sess.recoveryDeficit = 0;
+          resetToTier1Step1(1);
+          hitMaxTierStop = false;
+          running = true;
+          $('sd-status').textContent = `AutoSw ACTIVE → Base ${cfg.basePrice} / ${cfg.maxSteps}s (Goal ${defGoal})`;
+        } else if (!isScoutRound && !hitMaxTierStop && sess.soloAutoSwOrig) {
+          const gSw = parseFloat(cfg.profitGoal) || 0;
+          if (gSw > 0 && sess.sessionProfit - sess.goalBaseline >= gSw) {
+            const oSw = sess.soloAutoSwOrig;
+            sess.soloAutoSwOrig = null;
+            cfg.basePrice = String(oSw.basePrice || cfg.basePrice);
+            cfg.maxSteps = Math.max(1, parseInt(oSw.maxSteps || '2', 10) || 2);
+            cfg.profitGoal = String(oSw.profitGoal || '0');
+            if ($('sd-base')) $('sd-base').value = cfg.basePrice;
+            if ($('sd-steps')) $('sd-steps').value = String(cfg.maxSteps);
+            if ($('sd-goal')) $('sd-goal').value = cfg.profitGoal;
+            sess.goalBaseline = sess.sessionProfit;
+            sess.goalCompleted = false;
+            sess.lastGoalStr = cfg.profitGoal;
+            sess.recoveryDeficit = 0;
+            resetToTier1Step1(1);
+            $('sd-status').textContent = 'AutoSw COMPLETE — Restored Original Base & Steps!';
+          }
+        }
       }
       if (hitMaxTierStop && sess.waitingDeficitResume) {
         running = false;
@@ -4016,7 +4358,7 @@
         if (trackerMode) renderTracker();
         break;
       }
-      if (enterHoldStop) {
+      if (enterHoldStop || rotateTurnStop) {
         roundInFlight = false;
         saveState();
         render();
@@ -4402,16 +4744,7 @@
   }, 75000);
 
   setTimeout(() => checkScriptUpdate(true), 1500);
-  applyCollapseLayout();
-  if (trackerMode) {
-    $('sd-main-view').style.display = 'none';
-    $('sd-trk-view').style.display = 'block';
-    $('sd-trk').textContent = 'Overlay';
-    $('sd-trk').style.background = '#059669';
-    renderTracker();
-    refreshTrackerNow();
-  }
-  render();
+  setActiveTab(activeTab);
   refreshStartBtn();
   if (isRecWaitState()) {
     $('sd-status').textContent = 'Recovery Standby — waiting Deficit > 0';
