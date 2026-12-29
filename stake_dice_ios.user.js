@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      5.0.0
-// @description  Add T2GW (Tier 2+ Gate Wait / WAIT-G): pause non-mid-streak peers (including LowL) whenever any Tier 2+ peer is in GATE<=70 (ignores WARM) and auto-resume all together on gate clear.
+// @version      5.0.1
+// @description  Show highest real step + price + hit count (e.g. T2S4 640(x2)) in MaxLoss across Script HUD & Desktop Host Overlay (including multi-device ties).
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
 // @run-at       document-idle
@@ -22,7 +22,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '5.0.0';
+  const APP_VERSION = '5.0.1';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -507,6 +507,10 @@
       resets: 0,
       curLossStreak: 0,
       longestLossStreak: 0,
+      maxStepTier: 0,
+      maxStepNum: 0,
+      maxStepBet: '',
+      maxStepHits: 0,
       activeSeconds: 0,
       warmupElapsedSec: 0,
       timerBaseline: 0,
@@ -1615,6 +1619,7 @@
           tierLossAccum: 0, recoveryDeficit: 0,
           holdStreakLoss: 0, holdUnlockedStep: 0, lastHoldPostMax: false, waitingHoldResume: false, waitingGateResume: false,
           rounds: 0, wins: 0, losses: 0, resets: 0, curLossStreak: 0, longestLossStreak: 0,
+          maxStepTier: 0, maxStepNum: 0, maxStepBet: '', maxStepHits: 0,
           activeSeconds: 0, warmupElapsedSec: 0, timerBaseline: 0, timerCompleted: false, lastTimerStr: '', sessionProfit: 0, goalBaseline: 0, goalCompleted: false, lastGoalStr: '',
           startBalance: findLiveBalanceStr() || '', liveBalance: findLiveBalanceStr() || '',
           localProfit: 0, localGoalProfit: 0, localRounds: 0, localWins: 0, localLosses: 0,
@@ -2290,6 +2295,9 @@
     qs += `&step=${m.step}&tier=${m.tier}&step_bet=${encodeURIComponent(m.step_bet)}&wait_b=${m.wait_b ? '1' : '0'}`;
     qs += `&gate_state=${encodeURIComponent(getGateState() || 'run')}`;
     qs += `&ll_info=${encodeURIComponent(getLowLossInfo())}`;
+    if ((Number(sess.maxStepTier) || 0) > 0) {
+      qs += `&max_step_tier=${Number(sess.maxStepTier) || 0}&max_step_num=${Number(sess.maxStepNum) || 0}&max_step_bet=${encodeURIComponent(String(sess.maxStepBet || ''))}&max_step_hits=${Math.max(1, Number(sess.maxStepHits) || 1)}`;
+    }
     if (m.pat_tag) qs += `&pat_tag=${encodeURIComponent(m.pat_tag)}`;
     const tLim = timerLimitSec();
     const tEl = tLim > 0 ? Math.min(tLim, timerElapsedSec(currentActiveSec(), running ? null : cfg.maxRunMinutes)) : 0;
@@ -2798,6 +2806,32 @@
     return computeStepStr(cfg, sess.currentStep, effTier);
   }
 
+  function recordMaxStepHit(tierVal, stepVal, betStr) {
+    const t = Math.max(1, Number(tierVal) || 1);
+    const s = Math.max(0, Number(stepVal) || 0);
+    const curT = Number(sess.maxStepTier) || 0;
+    const curS = Number(sess.maxStepNum) || 0;
+    const cleanB = String(betStr || '').trim();
+    if (t > curT || (t === curT && s > curS)) {
+      sess.maxStepTier = t;
+      sess.maxStepNum = s;
+      sess.maxStepBet = cleanB;
+      sess.maxStepHits = 1;
+    } else if (t === curT && s === curS) {
+      sess.maxStepHits = (Number(sess.maxStepHits) || 0) + 1;
+      if (cleanB) sess.maxStepBet = cleanB;
+    }
+  }
+
+  function formatMaxStepLabel() {
+    const mt = Number(sess.maxStepTier) || 0;
+    if (mt <= 0) return '-';
+    const ms = Math.max(0, Number(sess.maxStepNum) || 0);
+    const mb = String(sess.maxStepBet || '').trim();
+    const mh = Math.max(1, Number(sess.maxStepHits) || 1);
+    return `T${mt}S${ms}${mb ? ` ${mb}` : ''}(x${mh})`;
+  }
+
   function render() {
     const dec = resolveDecimals(cfg.basePrice, cfg.precision);
     const isTiered = isEffectiveTiered();
@@ -2859,7 +2893,7 @@
     const effMaxSteps = effectiveMaxSteps(cfg, effTier);
     const nextStatsHtml =
       `Step: ${sess.currentStep}/${effMaxSteps}${tag}${payTag}${sideTag}${rTag} | Next: ${nextBet}<br>` +
-      `R:${sess.rounds} W:${sess.wins} L:${sess.losses} | MaxLoss:${sess.longestLossStreak} (Cur:${sess.curLossStreak})<br>` +
+      `R:${sess.rounds} W:${sess.wins} L:${sess.losses} | MaxLoss:${formatMaxStepLabel()}<br>` +
       `Active: ${formatDuration(curAct)}${tLabel} | ${pLabel}: ${sess.sessionProfit >= 0 ? '+' : ''}${formatNum(sess.sessionProfit, dec)}<br>` +
       `Goal Rem: ${goal > 0 ? formatNum(rem, dec) : 'Off'}${deficitLine}`;
     if (nextStatsHtml !== lastStatsHtml) {
@@ -2921,6 +2955,7 @@
       rollingOutcomes: [], winBrakeActive: false, rollSide: 'over', sideRoundCount: 0, sideLastFlipActiveSec: 0, peakGoalProfit: 0, patTag: '', preSplitStrategy: '',
       tierLossAccum: 0, recoveryDeficit: 0,
       rounds: 0, wins: 0, losses: 0, resets: 0, curLossStreak: 0, longestLossStreak: 0,
+      maxStepTier: 0, maxStepNum: 0, maxStepBet: '', maxStepHits: 0,
       activeSeconds: 0, warmupElapsedSec: 0, timerBaseline: 0, timerCompleted: false, lastTimerStr: '', sessionProfit: 0, goalBaseline: 0, goalCompleted: false, lastGoalStr: '',
       startBalance: resetBal, liveBalance: resetBal,
       localProfit: 0, localGoalProfit: 0, localRounds: 0, localWins: 0, localLosses: 0,
@@ -3175,6 +3210,7 @@
       } else {
         sess.rounds += 1;
         sess.localRounds = (Number(sess.localRounds) || 0) + 1;
+        recordMaxStepHit(isEffectiveTiered(cfg) ? Math.max(1, sess.tier | 0) : 1, played, totalStakeStr);
         if (dHit === 0) {
           // 0 landed on 2-Dozen spin: repeat SAME step & SAME dozens, count -2P loss
           sess.losses += 1;
@@ -3309,6 +3345,10 @@
           wait_b: mEv.wait_b,
           gate_state: getGateState() || 'run',
           ll_info: getLowLossInfo(),
+          max_step_tier: Number(sess.maxStepTier) || 0,
+          max_step_num: Number(sess.maxStepNum) || 0,
+          max_step_bet: String(sess.maxStepBet || ''),
+          max_step_hits: Number(sess.maxStepHits) || 0,
           profit_goal: cfg.profitGoal || '0',
           stop_loss: cfg.stopLoss || '0',
           timer_limit: timerLimitSec(),
@@ -3670,6 +3710,7 @@
         sess.rounds += 1;
         sess.localRounds = (Number(sess.localRounds) || 0) + 1;
         sess.stepHits[played] = (sess.stepHits[played] || 0) + 1;
+        recordMaxStepHit(isEffectiveTiered(cfg) ? Math.max(1, sess.tier | 0) : 1, played, betStr);
 
         if (after.isWin) {
           const winProfit = stake * Math.max(0, payout - 1);
@@ -3913,6 +3954,10 @@
           wait_b: mEv.wait_b,
           gate_state: getGateState() || 'run',
           ll_info: getLowLossInfo(),
+          max_step_tier: Number(sess.maxStepTier) || 0,
+          max_step_num: Number(sess.maxStepNum) || 0,
+          max_step_bet: String(sess.maxStepBet || ''),
+          max_step_hits: Number(sess.maxStepHits) || 0,
           profit_goal: cfg.profitGoal || '0',
           stop_loss: cfg.stopLoss || '0',
           timer_limit: timerLimitSec(),

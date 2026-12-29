@@ -1,9 +1,9 @@
 {
-    "version":  "5.0.0",
-    "script_version":  "5.0.0",
-    "exe_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.0.0/StakeDiceOverlay.exe",
+    "version":  "5.0.1",
+    "script_version":  "5.0.1",
+    "exe_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.0.1/StakeDiceOverlay.exe",
     "script_url":  "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-    "sha256":  "d305a907dfa098e76d31def00aed7bb4c3d4a0b007535070d71c43894a57a403",
-    "notes":  "v5.0.0: Added T2GW (Tier 2+ Gate Wait / WAIT-G) toggle: non-mid-streak devices (including LowL) pause cleanly while any Tier 2+ peer is in GATE\u003c=70 (ignores WARM) and auto-resume together once all gate peers clear.",
-    "download_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.0.0/StakeDiceOverlay.exe"
+    "sha256":  "7be66a075cbb566a7a901f62e6f68b6384b95f2bceb1b166b6767ad9f697896f",
+    "notes":  "v5.0.1: MaxLoss now shows highest real progression step, bet price, and hit count (e.g. T2S4 640(x2)) on both Script HUD and Host Desktop Overlay (listing device names \u0026 ties).",
+    "download_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.0.1/StakeDiceOverlay.exe"
 }
