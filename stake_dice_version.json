@@ -1,9 +1,9 @@
 {
-    "version":  "5.1.1",
+    "version":  "5.1.2",
     "script_version":  "5.1.1",
-    "exe_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.1.1/StakeDiceOverlay.exe",
-    "download_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.1.1/StakeDiceOverlay.exe",
+    "exe_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.1.2/StakeDiceOverlay.exe",
+    "download_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.1.2/StakeDiceOverlay.exe",
     "script_url":  "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-    "sha256":  "1d708d715213c0ff63cdd3ba9eb241d45be608cc51a8eb44695e4f9a89c62e2b",
-    "notes":  "v5.1.1: Fix UTF-8 BOM in update manifest, add single-instance Desktop Overlay focus/unhide on relaunch, and remove Expand/Collapse button."
+    "sha256":  "093bcd241c48e17c686d26ff73cf5b48d0a9d410ae7ccb7a480f0ff72e169939",
+    "notes":  "v5.1.2: Proportional scaling on resize/fullscreen, auto-fit Tracker table + All-Bets Streaks directly below table showing all online devices with zero unnecessary scrollbars."
 }
