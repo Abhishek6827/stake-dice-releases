@@ -1,9 +1,9 @@
 {
-    "version":  "4.9.8",
-    "script_version":  "4.9.8",
-    "exe_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.9.8/StakeDiceOverlay.exe",
+    "version":  "4.9.9",
+    "script_version":  "4.9.9",
+    "exe_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.9.9/StakeDiceOverlay.exe",
     "script_url":  "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-    "sha256":  "de52730c334e33c030a636958f99c87ab16334ac7c14c6492003e749854715ef",
-    "notes":  "v4.9.8: Continuous per-step Smart Hold (Hold@ + H1/T2H), level-by-level peer catch-up, guard-safe GATE\u003c=70 Low spin before hold, and Tracker remaining Hold Cover display.",
-    "download_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.9.8/StakeDiceOverlay.exe"
+    "sha256":  "743aa8b242970ccda92b10b8e07181750356d68986f075c83a6fdf3d57cbc52d",
+    "notes":  "v4.9.9: Post-MaxStep WAIT-H (Hold@ \u003e Max Steps: cover in Tier 1, or on all-fail move 1st hitter to WAIT-D and peers to Tier 2), plus continuous Universal Session Timer across Host Overlay Loop: and all Trackers.",
+    "download_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v4.9.9/StakeDiceOverlay.exe"
 }

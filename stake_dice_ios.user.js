@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      4.9.8
-// @description  Continuous per-step Smart Hold (Hold@ + H1/T2H), guard-safe GATE<=70 Low spin before hold, level-by-level catch-up, and tracker hold cover amount.
+// @version      4.9.9
+// @description  Post-MaxStep WAIT-H (Hold@ > Max Steps), first-fail WAIT-D + remaining peers Tier 2 escalation, and continuous Universal Room Session Timer in Tracker/Overlay.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
 // @run-at       document-idle
@@ -22,7 +22,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '4.9.8';
+  const APP_VERSION = '4.9.9';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -477,9 +477,11 @@
       recoveryDeficit: 0,
       holdStreakLoss: 0,
       holdUnlockedStep: 0,
+      lastHoldPostMax: false,
       waitingHoldResume: false,
       holdCoverSeq: 0,
       holdAdvanceSeq: 0,
+      holdToDefSeq: 0,
       waitingForB: false,
       waitingLowLoss: false,
       entryLowLossStreak: 0,
@@ -1149,6 +1151,8 @@
   let syncDevs = 0;
   let syncErrStreak = 0;
   let syncReconnecting = false;
+  let syncSessionElapsed = 0;
+  let syncSessionRxMs = 0;
   let pendingUpdateUrl = '';
 
   function cleanFloat(n) {
@@ -1488,6 +1492,9 @@
     syncErrStreak = 0;
     syncOnline = true;
     latestSnap = snap;
+    const se = Number(snap.session_elapsed) || 0;
+    syncSessionElapsed = se > 0 ? se : 0;
+    syncSessionRxMs = se > 0 ? Date.now() : 0;
     syncDevs = Number(snap.active_devices) || 0;
     const runDevs = Number(snap.running_devices) || 0;
     if (snap.deficit_cleared_seq !== undefined) {
@@ -1592,7 +1599,7 @@
           currentStep: resetMinStep, tier: 1, waitingForB: false, waitingLowLoss: false, entryLowLossStreak: 0, entryLowConsecB: 0, scoutWinsRemaining: 0, scoutWinsTarget: 0, aaLossStreak: 0,
           rollingOutcomes: [], winBrakeActive: false, rollSide: 'over', sideRoundCount: 0, sideLastFlipActiveSec: 0, peakGoalProfit: 0, patTag: '', preSplitStrategy: '',
           tierLossAccum: 0, recoveryDeficit: 0,
-          holdStreakLoss: 0, holdUnlockedStep: 0, waitingHoldResume: false,
+          holdStreakLoss: 0, holdUnlockedStep: 0, lastHoldPostMax: false, waitingHoldResume: false,
           rounds: 0, wins: 0, losses: 0, resets: 0, curLossStreak: 0, longestLossStreak: 0,
           activeSeconds: 0, warmupElapsedSec: 0, timerBaseline: 0, timerCompleted: false, lastTimerStr: '', sessionProfit: 0, goalBaseline: 0, goalCompleted: false, lastGoalStr: '',
           startBalance: findLiveBalanceStr() || '', liveBalance: findLiveBalanceStr() || '',
@@ -1627,6 +1634,7 @@
       if (!sess.waitingHoldResume && !running) {
         sess.holdCoverSeq = Math.max(Number(sess.holdCoverSeq) || 0, Number(snap.hold_cover_seq) || 0);
         sess.holdAdvanceSeq = Math.max(Number(sess.holdAdvanceSeq) || 0, Number(snap.hold_advance_seq) || 0);
+        sess.holdToDefSeq = Math.max(Number(sess.holdToDefSeq) || 0, Number(snap.hold_to_def_seq) || 0);
       }
       if (sess.waitingHoldResume && !running) {
         if (snap.stop_reason) {
@@ -1636,8 +1644,23 @@
           const uDefH = parseFloat(snap.universal_deficit) || 0;
           const curCov = Number(snap.hold_cover_seq) || 0;
           const curAdv = Number(snap.hold_advance_seq) || 0;
+          const curHtd = Number(snap.hold_to_def_seq) || 0;
           if (curCov < (Number(sess.holdCoverSeq) || 0)) sess.holdCoverSeq = curCov;
           if (curAdv < (Number(sess.holdAdvanceSeq) || 0)) sess.holdAdvanceSeq = curAdv;
+          if (curHtd < (Number(sess.holdToDefSeq) || 0)) sess.holdToDefSeq = curHtd;
+          if (curHtd > (Number(sess.holdToDefSeq) || 0)) {
+            sess.waitingHoldResume = false;
+            sess.holdToDefSeq = curHtd;
+            sess.deficitWaitSeq = Number(snap.deficit_cleared_seq) || 0;
+            sess.deficitWakeSeq = Math.max(Number(sess.deficitWakeSeq) || 0, Number(snap.wake_seq) || 0);
+            sess.waitingDeficitResume = true;
+            applyHoldWaitDeficit();
+            saveState();
+            refreshStartBtn();
+            $('sd-status').textContent = 'WAIT-H → WAIT-D (All devices failed Max Steps — waiting Univ Deficit = 0)';
+            if (trackerMode) renderTracker();
+            return true;
+          }
           const tierDropH = (sess.tier >= 2 && uDefH <= 0);
           if (curCov > (Number(sess.holdCoverSeq) || 0) || tierDropH) {
             sess.waitingHoldResume = false;
@@ -1651,10 +1674,13 @@
           } else if (curAdv > (Number(sess.holdAdvanceSeq) || 0)) {
             sess.waitingHoldResume = false;
             sess.holdAdvanceSeq = curAdv;
-            applyHoldAdvanceUnlock();
+            const snapTH = Number(snap.tier) || 1;
+            applyHoldAdvanceUnlock(uDefH > 0 ? snapTH : null);
             saveState();
             triggerDeficitResume = true;
-            triggerResumeMsg = `All devices held — advancing together to Step ${sess.currentStep}!`;
+            triggerResumeMsg = (uDefH > 0 && (sess.tier | 0) >= 2)
+              ? `All failed Tier — escalated to Tier ${sess.tier} Step ${sess.currentStep}!`
+              : `All devices held — advancing together to Step ${sess.currentStep}!`;
           }
         }
       }
@@ -1836,7 +1862,7 @@
       currentStep: minStep, tier: 1, waitingForB: false, waitingLowLoss: false, entryLowLossStreak: 0, entryLowConsecB: 0, scoutWinsRemaining: 0, scoutWinsTarget: 0, aaLossStreak: 0,
       rollingOutcomes: [], winBrakeActive: false, rollSide: 'over', sideRoundCount: 0, sideLastFlipActiveSec: 0, patTag: '',
       tierLossAccum: 0, recoveryDeficit: keptDeficit,
-      holdStreakLoss: 0, holdUnlockedStep: 0, waitingHoldResume: false,
+      holdStreakLoss: 0, holdUnlockedStep: 0, lastHoldPostMax: false, waitingHoldResume: false,
       rounds: 0, wins: 0, losses: 0, resets: 0, curLossStreak: 0,
       startBalance: sess.startBalance || liveBal, liveBalance: liveBal,
       localRounds: 0, localWins: 0, localLosses: 0,
@@ -1964,13 +1990,41 @@
     sess.aaLossStreak = 0;
     sess.holdStreakLoss = 0;
     sess.holdUnlockedStep = 0;
+    sess.lastHoldPostMax = false;
     if (effT <= 1) sess.tierLossAccum = 0;
     armLowLossEntry();
     ensureWaitBTriggerGate();
   }
 
-  function applyHoldAdvanceUnlock() {
+  function applyHoldWaitDeficit() {
+    const rstT = (sess.tier | 0) <= 1 ? 1 : (sess.tier | 0);
+    sess.currentStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, rstT, cfg.enableTier2StepZero);
+    armScout(0);
+    sess.aaLossStreak = 0;
+    sess.tierLossAccum = 0;
+    sess.holdStreakLoss = 0;
+    sess.holdUnlockedStep = 0;
+    sess.lastHoldPostMax = false;
+    armLowLossEntry();
+  }
+
+  function applyHoldAdvanceUnlock(targetTier = null) {
+    const effMax = effectiveMaxSteps(cfg, sess.tier);
+    const maxT = Math.max(1, parseInt(cfg.maxTiers || '2', 10) || 2);
+    if (targetTier !== null && targetTier > (sess.tier | 0) && (sess.currentStep | 0) > effMax && isTieredStrat(cfg.strategy)) {
+      sess.tier = Math.min(maxT, targetTier | 0);
+      sess.currentStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, sess.tier, cfg.enableTier2StepZero);
+      sess.tierLossAccum = 0;
+      sess.holdStreakLoss = 0;
+      sess.holdUnlockedStep = 0;
+      sess.lastHoldPostMax = false;
+      sess.aaLossStreak = 0;
+      armLowLossEntry();
+      ensureWaitBTriggerGate();
+      return;
+    }
     sess.holdUnlockedStep = Math.max(Number(sess.holdUnlockedStep) || 0, Number(sess.currentStep) || 1);
+    sess.lastHoldPostMax = false;
     armScout(requiredScoutAfterLoss());
   }
 
@@ -2240,8 +2294,10 @@
     const hqLen = useSync ? (Number(latestSnap.hold_queue_len) || 0) : 0;
     const hTot = useSync && hqLen > 0 ? esc(String(latestSnap.hold_total_rem || '0')) : '';
     const holdSumHtml = hqLen > 0 ? ` | <span style="color:#facc15;font-weight:700;">Hold: ${hTot} (${hqLen}h)</span>` : '';
+    const roomSec = (useSync && syncSessionElapsed > 0) ? (syncSessionElapsed + Math.max(0, (Date.now() - syncSessionRxMs) / 1000)) : 0;
+    const timeSumHtml = roomSec > 0 ? ` | <span style="color:#c084fc;font-weight:700;">Time: ${formatDuration(roomSec)}</span>` : '';
     $('sd-trk-summary').innerHTML =
-      `<span style="color:${prog >= 0 ? '#34d399' : '#f87171'};font-weight:700;">${useSync ? 'Univ' : 'Device'}: ${formatNum(univP, dec)}</span> | <span style="color:${univD > 0 ? '#fb923c' : '#94a3b8'};font-weight:700;">Def: ${formatNum(univD, dec)}</span> | Run: ${runCnt}/${rows.length}${holdSumHtml}<br>` +
+      `<span style="color:${prog >= 0 ? '#34d399' : '#f87171'};font-weight:700;">${useSync ? 'Univ' : 'Device'}: ${formatNum(univP, dec)}</span> | <span style="color:${univD > 0 ? '#fb923c' : '#94a3b8'};font-weight:700;">Def: ${formatNum(univD, dec)}</span>${holdSumHtml}${timeSumHtml} | Run: ${runCnt}/${rows.length}<br>` +
       `Goal: ${goal > 0 ? `${formatNum(prog, dec)} / ${cfg.profitGoal} (${pct.toFixed(1)}%)` : 'Off'} | Rem: ${goal > 0 ? formatNum(rem, dec) : '-'}${acctLine}`;
     const trkRank = (r) => {
       if (!r.online) return 8;
@@ -2995,6 +3051,7 @@
       let deficitDelta = 0;
       let hitMaxTierStop = false;
       let enterHoldStop = false;
+      let holdPostMax = false;
       let holdLossEv = 0;
       let evWon = false;
       let sendSync = true;
@@ -3392,6 +3449,7 @@
       let deficitDelta = 0;
       let hitMaxTierStop = false;
       let enterHoldStop = false;
+      let holdPostMax = false;
       let holdLossEv = 0;
 
       if (isLowLossRound) {
@@ -3474,6 +3532,7 @@
                 (sess.currentStep | 0) > (Number(sess.holdUnlockedStep) || 0)
               ) {
                 enterHoldStop = true;
+                holdPostMax = (sess.currentStep | 0) > effectiveMaxSteps(cfg, sess.tier);
                 holdLossEv = sess.holdStreakLoss;
               }
               $('sd-status').textContent = enterHoldStop
@@ -3587,34 +3646,56 @@
                   sess.currentStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, sess.tier, cfg.enableTier2StepZero);
                 } else sess.currentStep = played + 1;
               } else if (played >= effMax) {
-                tier1FailLoss = sess.tierLossAccum;
-                deficitDelta = sess.tierLossAccum;
-                sess.recoveryDeficit = cleanFloat(sess.recoveryDeficit + sess.tierLossAccum);
-                sess.tierLossAccum = 0;
-                sess.holdStreakLoss = 0;
-                sess.holdUnlockedStep = 0;
-                if (sess.tier >= maxTiers || hasPeers) {
-                  hitMaxTierStop = true;
-                  sess.currentStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, 1, cfg.enableTier2StepZero);
+                const hStepPm = holdStepForTier(cfg, sess.tier);
+                if (
+                  hasPeers &&
+                  hStepPm > effMax &&
+                  (played + 1) >= hStepPm &&
+                  (played + 1) > (Number(sess.holdUnlockedStep) || 0)
+                ) {
+                  holdPostMax = true;
+                  sess.currentStep = played + 1;
                 } else {
-                  sess.tier += 1;
-                  tierTransitioned = true;
-                  sess.currentStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, sess.tier, cfg.enableTier2StepZero);
+                  tier1FailLoss = sess.tierLossAccum;
+                  deficitDelta = sess.tierLossAccum;
+                  sess.recoveryDeficit = cleanFloat(sess.recoveryDeficit + sess.tierLossAccum);
+                  sess.tierLossAccum = 0;
+                  sess.holdStreakLoss = 0;
+                  sess.holdUnlockedStep = 0;
+                  if (sess.tier >= maxTiers || hasPeers) {
+                    hitMaxTierStop = true;
+                    sess.currentStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, 1, cfg.enableTier2StepZero);
+                  } else {
+                    sess.tier += 1;
+                    tierTransitioned = true;
+                    sess.currentStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, sess.tier, cfg.enableTier2StepZero);
+                  }
                 }
               } else sess.currentStep = played + 1;
             } else {
               sess.recoveryDeficit = cleanFloat(sess.recoveryDeficit + stake);
               deficitDelta = cleanFloat(stake);
               if (played >= effMax) {
-                sess.holdStreakLoss = 0;
-                sess.holdUnlockedStep = 0;
-                if (sess.tier >= maxTiers || hasPeers) {
-                  hitMaxTierStop = true;
-                  sess.currentStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, sess.tier, cfg.enableTier2StepZero);
+                const hStepPm = holdStepForTier(cfg, sess.tier);
+                if (
+                  hasPeers &&
+                  hStepPm > effMax &&
+                  (played + 1) >= hStepPm &&
+                  (played + 1) > (Number(sess.holdUnlockedStep) || 0)
+                ) {
+                  holdPostMax = true;
+                  sess.currentStep = played + 1;
                 } else {
-                  sess.tier += 1;
-                  tierTransitioned = true;
-                  sess.currentStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, sess.tier, cfg.enableTier2StepZero);
+                  sess.holdStreakLoss = 0;
+                  sess.holdUnlockedStep = 0;
+                  if (sess.tier >= maxTiers || hasPeers) {
+                    hitMaxTierStop = true;
+                    sess.currentStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, sess.tier, cfg.enableTier2StepZero);
+                  } else {
+                    sess.tier += 1;
+                    tierTransitioned = true;
+                    sess.currentStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, sess.tier, cfg.enableTier2StepZero);
+                  }
                 }
               } else sess.currentStep = played + 1;
             }
@@ -3709,6 +3790,7 @@
           tier1_fail_loss: String(tier1FailLoss),
           hit_max_tier: hitMaxTierStop,
           enter_hold: enterHoldStop,
+          post_max_hold: Boolean(holdPostMax),
           profit_skip: Boolean(isScoutRound),
           hold_loss: String(holdLossEv),
           balance: bEv.live,
@@ -4113,12 +4195,16 @@
   }
 
   setInterval(() => {
-    if (!running) return;
+    if (!running) {
+      if (trackerMode && syncSessionElapsed > 0) renderTracker();
+      return;
+    }
     if (!roundInFlight && isTimeLimitReached()) {
       stopForTimeLimit();
       return;
     }
     render();
+    if (trackerMode && syncSessionElapsed > 0) renderTracker();
   }, 1000);
   setInterval(async () => {
     if (!cfg.syncUrl || syncPollBusy || roundInFlight || starting || manualBusy) return;
