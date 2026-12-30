@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      5.1.4
+// @version      5.1.5
 // @description  Header tabs (Overlay/Inputs/Tracker) without Collapse/Expand bloat, Series (1-Loss Rotate), AutoSw, All-Bets streaks, persistent profile identity, and online-only Tracker.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
@@ -24,7 +24,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '5.1.4';
+  const APP_VERSION = '5.1.5';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -1690,7 +1690,14 @@
             if (trackerMode) renderTracker();
             return true;
           }
-          applySeriesTurnAssigned(Number(snap.series_tier) || 1, Number(snap.series_step), String(snap.series_tier_loss_accum || '0'));
+          applySeriesTurnAssigned(
+            Number(snap.series_tier) || 1,
+            Number(snap.series_step),
+            String(snap.series_tier_loss_accum || '0'),
+            snap.series_ll_active,
+            Number(snap.series_ll_streak) || 0,
+            Number(snap.series_ll_consec_b) || 0
+          );
         }
         $('sd-start').click();
         return true;
@@ -1816,7 +1823,14 @@
           } else if (turnDev === deviceId && turnSeq > (Number(sess.seriesTurnSeq) || 0)) {
             sess.waitingTurnResume = false;
             sess.seriesTurnSeq = turnSeq;
-            applySeriesTurnAssigned(Number(snap.series_tier) || 1, Number(snap.series_step), String(snap.series_tier_loss_accum || '0'));
+            applySeriesTurnAssigned(
+            Number(snap.series_tier) || 1,
+            Number(snap.series_step),
+            String(snap.series_tier_loss_accum || '0'),
+            snap.series_ll_active,
+            Number(snap.series_ll_streak) || 0,
+            Number(snap.series_ll_consec_b) || 0
+          );
             saveState();
             triggerDeficitResume = true;
             triggerResumeMsg = `YOUR TURN! Series T${sess.tier} S${sess.currentStep}...`;
@@ -2006,7 +2020,11 @@
     const llN = lowLossTriggerCount(cfg, sess.tier);
     if (llN > 0) {
       if ((sess.currentStep | 0) <= 1 && !sess.waitingForB && !sess.waitingLowLoss && (Number(sess.entryLowLossStreak) || 0) < llN) {
-        armLowLossEntry();
+        if (cfg.strategy === 'multi_series' && cfg.syncUrl) {
+          sess.waitingLowLoss = true;
+        } else {
+          armLowLossEntry();
+        }
       }
       return false;
     }
@@ -2313,7 +2331,7 @@
     }
   }
 
-  function applySeriesTurnAssigned(targetTier = 1, targetStep = 0, targetAccum = '0') {
+  function applySeriesTurnAssigned(targetTier = 1, targetStep = 0, targetAccum = '0', llActive = null, llStreak = 0, llConsecB = 0) {
     const maxT = Math.max(1, parseInt(cfg.maxTiers || '2', 10) || 2);
     const tEff = Math.max(1, Math.min(maxT, parseInt(targetTier || 1, 10) || 1));
     sess.tier = tEff;
@@ -2324,10 +2342,18 @@
     sess.tierLossAccum = tEff <= 1 ? Math.max(0, parseFloat(targetAccum) || 0) : 0;
     sess.aaLossStreak = 0;
     armScout(0);
-    sess.entryLowLossStreak = 0;
-    sess.entryLowConsecB = 0;
+    sess.entryLowLossStreak = Math.max(0, Number(llStreak) || 0);
+    sess.entryLowConsecB = Math.max(0, Number(llConsecB) || 0);
     sess.waitingLowLoss = false;
-    if (sess.currentStep <= initS && lowLossTriggerCount(cfg, tEff) > 0) {
+    const llN = lowLossTriggerCount(cfg, tEff);
+    if (llActive !== null && llActive !== undefined) {
+      if (Boolean(llActive) && llN > 0) {
+        sess.waitingLowLoss = true;
+        armScout(0);
+      } else if (cfg.strategy === 'multi_series' && cfg.seriesWaitB) {
+        armScout(1);
+      }
+    } else if (sess.currentStep <= initS && llN > 0) {
       armLowLossEntry();
     } else if (cfg.strategy === 'multi_series' && cfg.seriesWaitB) {
       armScout(1);
@@ -3896,6 +3922,24 @@
           sess.waitingLowLoss = false;
           sess.entryLowLossStreak = 0;
           sess.entryLowConsecB = 0;
+        } else if (cfg.strategy === 'multi_series' && !cfg.seriesWaitB) {
+          // Series + Wait-B OFF: every direct Loss counts +1 & rotates turn; Win resets to 0 on same device
+          sess.entryLowConsecB = 0;
+          if (after.isWin) {
+            sess.entryLowLossStreak = 0;
+            $('sd-status').textContent = `Low WIN on ${betStr} — reset Low-Loss 0/${llN}`;
+          } else {
+            sess.entryLowLossStreak = (Number(sess.entryLowLossStreak) || 0) + 1;
+            if (hasOtherOnlinePeers()) rotateTurnStop = true;
+            if (sess.entryLowLossStreak >= llN) {
+              sess.waitingLowLoss = false;
+              sess.entryLowLossStreak = 0;
+              armScout(0);
+              $('sd-status').textContent = `Series Low-Loss ${llN}/${llN} hit! Real Bet -> Next device...`;
+            } else {
+              $('sd-status').textContent = `Series Low-Loss ${sess.entryLowLossStreak}/${llN} on ${betStr} -> rotating...`;
+            }
+          }
         } else if (after.isWin) {
           sess.entryLowConsecB = (Number(sess.entryLowConsecB) || 0) + 1;
           if (sess.entryLowConsecB >= 2) {
@@ -3907,10 +3951,14 @@
         } else {
           if ((Number(sess.entryLowConsecB) || 0) >= 1) {
             sess.entryLowLossStreak = (Number(sess.entryLowLossStreak) || 0) + 1;
+            if (cfg.strategy === 'multi_series' && hasOtherOnlinePeers()) rotateTurnStop = true;
             if (sess.entryLowLossStreak >= llN) {
               sess.waitingLowLoss = false;
+              sess.entryLowLossStreak = (cfg.strategy === 'multi_series') ? 0 : sess.entryLowLossStreak;
               armScout(1);
-              $('sd-status').textContent = `Low-Loss ${sess.entryLowLossStreak}/${llN} (B→A) hit! Waiting B -> Step 1...`;
+              $('sd-status').textContent = cfg.strategy === 'multi_series'
+                ? `Series Low-Loss ${llN}/${llN} (B→A) hit! Wait-B -> Next device...`
+                : `Low-Loss ${sess.entryLowLossStreak}/${llN} (B→A) hit! Waiting B -> Step 1...`;
             } else {
               $('sd-status').textContent = `Low-Loss ${sess.entryLowLossStreak}/${llN} (B→A) on ${betStr}...`;
             }
@@ -4221,7 +4269,7 @@
       let syncHandledStop = false;
       let eventStopReason = '';
       let eventClrSeq = Number(sess.lastDeficitClearedSeq) || 0;
-      if (cfg.syncUrl && (!isScoutRound || enterHoldStop)) {
+      if (cfg.syncUrl && (!isScoutRound || enterHoldStop || (cfg.strategy === 'multi_series' && isLowLossRound))) {
         const bEv = captureLocalBalances();
         const mEv = getLocalStepMeta();
         const evPayload = {
@@ -4238,6 +4286,8 @@
           hit_max_tier: hitMaxTierStop,
           enter_hold: enterHoldStop,
           rotate_turn: rotateTurnStop,
+          series_ll_event: Boolean(cfg.strategy === 'multi_series' && isLowLossRound),
+          series_wait_b: Boolean(cfg.seriesWaitB),
           post_max_hold: Boolean(holdPostMax),
           profit_skip: Boolean(isScoutRound),
           hold_loss: String(holdLossEv),
@@ -4312,6 +4362,12 @@
               }
             } else if (rotateTurnStop) {
               const tDevEv = String(snap.series_turn_device_id || '');
+              if (cfg.strategy === 'multi_series' && snap.series_ll_active !== undefined) {
+                sess.entryLowLossStreak = Number(snap.series_ll_streak) || 0;
+                sess.entryLowConsecB = Number(snap.series_ll_consec_b) || 0;
+                sess.waitingLowLoss = Boolean(snap.series_ll_active) && lowLossTriggerCount(cfg, sess.tier) > 0;
+                if (!sess.waitingLowLoss && isLowLossRound) armScout(cfg.seriesWaitB ? 1 : 0);
+              }
               if (!tDevEv || tDevEv === deviceId) {
                 rotateTurnStop = false;
                 running = true;
@@ -4320,6 +4376,13 @@
                 sess.waitingTurnResume = true;
                 running = false;
               }
+            } else if (cfg.strategy === 'multi_series' && snap.series_ll_active !== undefined) {
+              sess.entryLowLossStreak = Number(snap.series_ll_streak) || 0;
+              sess.entryLowConsecB = Number(snap.series_ll_consec_b) || 0;
+              const sLlNow = Boolean(snap.series_ll_active) && lowLossTriggerCount(cfg, sess.tier) > 0;
+              sess.waitingLowLoss = sLlNow;
+              if (sLlNow) armScout(0);
+              else if (isLowLossRound) armScout(cfg.seriesWaitB ? 1 : 0);
             } else if (hitMaxTierStop) {
               // Anchor wait sequences BEFORE arming waitingDeficitResume & calling applyUniversalSnapshot
               sess.deficitWaitSeq = eventClrSeq;
