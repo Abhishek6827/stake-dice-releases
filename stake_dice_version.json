@@ -1,9 +1,9 @@
 {
-    "version":  "5.1.5",
-    "script_version":  "5.1.5",
-    "exe_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.1.5/StakeDiceOverlay.exe",
-    "download_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.1.5/StakeDiceOverlay.exe",
+    "version":  "5.1.6",
+    "script_version":  "5.1.6",
+    "exe_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.1.6/StakeDiceOverlay.exe",
+    "download_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.1.6/StakeDiceOverlay.exe",
     "script_url":  "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-    "sha256":  "ff0ec59d157a535db3be9d3fcb73b4d04ff82098016f97bad2fae9d40e11a7a6",
-    "notes":  "v5.1.5: Cross-device Low-Loss (LL) rotation in Series mode (Wait-B OFF direct losses + Win reset, Wait-B ON B-\u003eA + BB reset, Real Bet on next device, re-arms LL on any Real Win)."
+    "sha256":  "0b4fd64176d73b3e291e4b71b1f1e9de26ff76832c1cc3f3f94583afbd388215",
+    "notes":  "v5.1.6: Fixed Series WAIT-T baton handoff stalls (Web Worker polling + server failover for idle/stopped peers) and added live room-wide per-tier Preview Hit% on Tier 1 and Tier 2."
 }

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      5.1.5
+// @version      5.1.6
 // @description  Header tabs (Overlay/Inputs/Tracker) without Collapse/Expand bloat, Series (1-Loss Rotate), AutoSw, All-Bets streaks, persistent profile identity, and online-only Tracker.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
@@ -24,7 +24,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '5.1.5';
+  const APP_VERSION = '5.1.6';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -585,6 +585,8 @@
       localWins: 0,
       localLosses: 0,
       stepHits: {},
+      tierStepHits: {},
+      tierRealRounds: {},
       rDozens: null,
       rLastDozens: null,
       rScoutActive: false,
@@ -1575,7 +1577,7 @@
     }
     applyGameModeVisibility();
     const minStep = initialStepForStrategy(cfg.strategy, cfg.gameMode);
-    if (!running) {
+    if (!running && !sess.waitingTurnResume) {
       ensureWaitBTriggerGate();
       if (sess.rounds === 0 && !sess.waitingForB) sess.currentStep = minStep;
       else if ((sess.currentStep | 0) < minStep) sess.currentStep = minStep;
@@ -1740,7 +1742,7 @@
           activeSeconds: 0, warmupElapsedSec: 0, timerBaseline: 0, timerCompleted: false, lastTimerStr: '', sessionProfit: 0, goalBaseline: 0, goalCompleted: false, lastGoalStr: '',
           startBalance: findLiveBalanceStr() || '', liveBalance: findLiveBalanceStr() || '',
           localProfit: 0, localGoalProfit: 0, localRounds: 0, localWins: 0, localLosses: 0,
-          stepHits: {}, rDozens: null, rLastDozens: null, rScoutActive: false, syncResetSeq: remSeq, waitingDeficitResume: false, reloadWatchdogActive: false,
+          stepHits: {}, tierStepHits: {}, tierRealRounds: {}, rDozens: null, rLastDozens: null, rScoutActive: false, syncResetSeq: remSeq, waitingDeficitResume: false, reloadWatchdogActive: false,
         });
         armLowLossEntry();
       }
@@ -1816,7 +1818,7 @@
         } else {
           const turnDev = String(snap.series_turn_device_id || '');
           const turnSeq = Number(snap.series_turn_seq) || 0;
-          if (turnSeq < (Number(sess.seriesTurnSeq) || 0)) sess.seriesTurnSeq = turnSeq;
+          if (turnSeq < (Number(sess.seriesTurnSeq) || 0)) sess.seriesTurnSeq = 0;
           if (!snap.series_running && cfg.strategy !== 'multi_series') {
             sess.waitingTurnResume = false;
             saveState();
@@ -1967,7 +1969,7 @@
     }
     if (triggerDeficitResume && !starting) {
       $('sd-status').textContent = triggerResumeMsg;
-      setTimeout(() => startLoop(), 50);
+      bgSleep(50).then(() => { if (!running && !starting) startLoop(); });
     }
     if (trackerMode) renderTracker();
     return true;
@@ -2097,7 +2099,7 @@
       rounds: 0, wins: 0, losses: 0, resets: 0, curLossStreak: 0,
       startBalance: sess.startBalance || liveBal, liveBalance: liveBal,
       localRounds: 0, localWins: 0, localLosses: 0,
-      stepHits: {}, rDozens: null, rLastDozens: null, rScoutActive: false,
+      stepHits: {}, tierStepHits: {}, tierRealRounds: {}, rDozens: null, rLastDozens: null, rScoutActive: false,
       waitingDeficitResume: false, recArmed: false, reloadWatchdogActive: false,
     });
     ensureWaitBTriggerGate();
@@ -2295,6 +2297,16 @@
     if (cfg.strategy === 'multi_series') return cfg.seriesWaitB ? 1 : 0;
     if (sess.waitingForB || lowLossTriggerCount(cfg, sess.tier) > 0) return 1;
     return 0;
+  }
+
+  function recordTierStepHit(tierNo, stepNo) {
+    const tk = String(Math.max(1, parseInt(tierNo || 1, 10) || 1));
+    const sk = String(Math.max(0, parseInt(stepNo || 0, 10) || 0));
+    if (!sess.tierStepHits || typeof sess.tierStepHits !== 'object') sess.tierStepHits = {};
+    if (!sess.tierRealRounds || typeof sess.tierRealRounds !== 'object') sess.tierRealRounds = {};
+    if (!sess.tierStepHits[tk] || typeof sess.tierStepHits[tk] !== 'object') sess.tierStepHits[tk] = {};
+    sess.tierStepHits[tk][sk] = (Number(sess.tierStepHits[tk][sk]) || 0) + 1;
+    sess.tierRealRounds[tk] = (Number(sess.tierRealRounds[tk]) || 0) + 1;
   }
 
   function recordAllOutcomeStreak(won, reqB = null) {
@@ -3202,11 +3214,31 @@
 
     const startStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, effTier, cfg.enableTier2StepZero);
     if ($('sd-step1')) $('sd-step1').textContent = startStep === 0 ? 'Step→0' : 'Step→1';
+    const useSyncHits = Boolean(
+      syncOnline && cfg.syncUrl && latestSnap && latestSnap.ok &&
+      latestSnap.tier_step_hits && typeof latestSnap.tier_step_hits === 'object'
+    );
+    const tierKey = String(effTier);
+    const syncTierMap = useSyncHits ? (latestSnap.tier_step_hits[tierKey] || {}) : null;
+    const syncTierTot = useSyncHits && latestSnap.tier_real_rounds ? (Number(latestSnap.tier_real_rounds[tierKey]) || 0) : 0;
+    const locTierMap = (sess.tierStepHits && typeof sess.tierStepHits === 'object') ? sess.tierStepHits[tierKey] : null;
+    const locTierTot = (sess.tierRealRounds && typeof sess.tierRealRounds === 'object') ? (Number(sess.tierRealRounds[tierKey]) || 0) : 0;
     const lines = [isRouletteActive() ? 'Step  Bet/Doz     Hit%' : 'Step  Bet         Hit%'];
     for (let i = startStep; i <= effMaxSteps; i++) {
       const amt = computeStepStr(cfg, i, effTier);
-      const cnt = sess.stepHits[i] || 0;
-      const pct = sess.rounds > 0 ? ((cnt / sess.rounds) * 100).toFixed(1) : '0.0';
+      let cnt = 0;
+      let tot = 0;
+      if (useSyncHits) {
+        cnt = Number(syncTierMap[String(i)]) || 0;
+        tot = syncTierTot;
+      } else if (locTierTot > 0 || locTierMap) {
+        cnt = Number((locTierMap || {})[String(i)]) || 0;
+        tot = locTierTot;
+      } else {
+        cnt = sess.stepHits[i] || 0;
+        tot = sess.rounds || 0;
+      }
+      const pct = tot > 0 ? ((cnt / tot) * 100).toFixed(1) : '0.0';
       const arrow = running && i === sess.currentStep ? ' ←' : '';
       lines.push(`${String(i).padEnd(5)} ${amt.padEnd(11)} ${pct}%(${cnt})${arrow}`);
     }
@@ -3535,6 +3567,7 @@
           $('sd-status').textContent = `Landed 0! Repeat Step ${played} (${dozTag}) | -${totalStakeStr}`;
         } else {
           sess.stepHits[played] = (sess.stepHits[played] || 0) + 1;
+          recordTierStepHit(effTier, played);
           const won = activeDozens.includes(dHit);
           recordAllOutcomeStreak(won);
           updateRollingBrake(won);
@@ -3644,6 +3677,8 @@
           is_recovery: Boolean(cfg.isRecovery),
           step: mEv.step,
           tier: mEv.tier,
+          played_step: played,
+          played_tier: effTier,
           max_tiers: maxTiers,
           step_bet: mEv.step_bet,
           wait_b: mEv.wait_b,
@@ -3892,6 +3927,7 @@
       const isScoutRound = Boolean(sess.waitingForB || isLowLossRound);
       const minStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, sess.tier, cfg.enableTier2StepZero);
       const played = isScoutRound ? minStep : Math.max(minStep, sess.currentStep | 0);
+      const playedTier = isEffectiveTiered(cfg) ? Math.max(1, sess.tier | 0) : 1;
       const stake = parseFloat(betStr) || 0;
       const payoutStr = effectivePayoutStr(cfg, played, isScoutRound);
       const payout = parseFloat(payoutStr) || 1.3944;
@@ -4043,7 +4079,8 @@
         sess.rounds += 1;
         sess.localRounds = (Number(sess.localRounds) || 0) + 1;
         sess.stepHits[played] = (sess.stepHits[played] || 0) + 1;
-        recordMaxStepHit(isEffectiveTiered(cfg) ? Math.max(1, sess.tier | 0) : 1, played, betStr);
+        recordTierStepHit(playedTier, played);
+        recordMaxStepHit(playedTier, played, betStr);
 
         if (after.isWin) {
           const winProfit = stake * Math.max(0, payout - 1);
@@ -4297,6 +4334,8 @@
           is_recovery: Boolean(cfg.isRecovery),
           step: mEv.step,
           tier: mEv.tier,
+          played_step: played,
+          played_tier: effTier,
           max_tiers: maxTiers,
           step_bet: mEv.step_bet,
           wait_b: mEv.wait_b,
@@ -4313,6 +4352,8 @@
           auto_switch_enabled: Boolean(cfg.autoSwitchEnabled),
           auto_switch_base: String(cfg.autoSwitchBase || '10'),
           auto_switch_steps: Number(cfg.autoSwitchSteps) || 2,
+          played_step: played,
+          played_tier: playedTier,
           base_price: cfg.basePrice,
           max_steps: cfg.maxSteps,
           profit_goal: cfg.profitGoal || '0',
@@ -4678,6 +4719,7 @@
           is_host: false,
           step: mEv.step,
           tier: mEv.tier,
+          is_manual: true,
           step_bet: mEv.step_bet,
           wait_b: mEv.wait_b,
           profit_goal: cfg.profitGoal || '0',
@@ -4809,20 +4851,25 @@
     render();
     if (trackerMode && syncSessionElapsed > 0) renderTracker();
   }, 1000);
-  setInterval(async () => {
-    if (!cfg.syncUrl || syncPollBusy || roundInFlight || starting || manualBusy) return;
-    syncPollBusy = true;
-    try {
-      const tOut = cfg.syncUrl.startsWith('https://') ? 4000 : 2500;
-      const bPoll = captureLocalBalances();
-      const snap = await gmJson(buildSyncStateUrl(cfg.syncUrl, running, sess.waitingDeficitResume, bPoll), 'GET', null, tOut);
-      // While running, background poller checks stop_reason & device badge only; loop() mutates tier/step sequentially
-      if (applyUniversalSnapshot(snap, !running && !roundInFlight)) render();
-      else if (syncErrStreak >= 3 && (!snap || !String(snap.error || '').includes('Wrong room key'))) tryAutoReconnectSync();
-    } finally {
-      syncPollBusy = false;
+  // Unthrottled Web Worker polling loop so background Chrome tabs / Desktop-2 WAIT-T peers wake reliably
+  (async function bgSyncLoop() {
+    while (true) {
+      const fastSeries = Boolean(cfg.strategy === 'multi_series' && sess.waitingTurnResume && !running);
+      await bgSleep(fastSeries ? 450 : 1500);
+      if (!cfg.syncUrl || syncPollBusy || roundInFlight || starting || manualBusy) continue;
+      syncPollBusy = true;
+      try {
+        const tOut = cfg.syncUrl.startsWith('https://') ? 4000 : 2500;
+        const bPoll = captureLocalBalances();
+        const snap = await gmJson(buildSyncStateUrl(cfg.syncUrl, running, sess.waitingDeficitResume, bPoll), 'GET', null, tOut);
+        // While running, background poller checks stop_reason & device badge only; loop() mutates tier/step sequentially
+        if (applyUniversalSnapshot(snap, !running && !roundInFlight)) render();
+        else if (syncErrStreak >= 3 && (!snap || !String(snap.error || '').includes('Wrong room key'))) tryAutoReconnectSync();
+      } finally {
+        syncPollBusy = false;
+      }
     }
-  }, 1500);
+  })();
 
   // Every 75s watchdog: recover reload failures / stalled loops (NEVER restarts deficit-stopped devices)
   setInterval(async () => {
