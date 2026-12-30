@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      5.1.7
+// @version      5.1.8
 // @description  Header tabs (Overlay/Inputs/Tracker) without Collapse/Expand bloat, Series (1-Loss Rotate), AutoSw, All-Bets streaks, persistent profile identity, and online-only Tracker.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
@@ -24,7 +24,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '5.1.7';
+  const APP_VERSION = '5.1.8';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -1157,7 +1157,7 @@
           <label title="Interval Jitter +/- % (0 = Off, e.g. 25)">Jit% <input id="sd-jit" value="${cfg.jitterPct ?? '0'}" style="width:100%;background:#1e293b;color:#93c5fd;border:0;padding:3px;border-radius:4px;"></label>
           <label title="Trailing Profit Lock % of peak profit (0 = Off, e.g. 75)">Trail% <input id="sd-trail" value="${cfg.trailLockPct ?? '0'}" style="width:100%;background:#1e293b;color:#fbbf24;border:0;padding:3px;border-radius:4px;"></label>
         </div>
-        <div id="sd-wb-cap-wrap" style="display:${(!isRouletteActive() && cfg.strategy === 'wait_b_trigger') ? 'grid' : 'none'};grid-template-columns:1fr 1fr;gap:4px;margin-top:4px;">
+        <div id="sd-wb-cap-wrap" style="display:${(!isRouletteActive() && (cfg.strategy === 'wait_b_trigger' || cfg.strategy === 'multi_series')) ? 'grid' : 'none'};grid-template-columns:1fr 1fr;gap:4px;margin-top:4px;">
           <label title="Cold Cap round (0 = Off, e.g. 200): if Win% <= 70% at this round, solo reset (keep deficit) & reload">Cold@ <input id="sd-coldcap" value="${cfg.coldCapRounds ?? 0}" style="width:100%;background:#1e293b;color:#38bdf8;border:0;padding:3px;border-radius:4px;"></label>
           <label title="Max Rounds cycle (0 = Off, e.g. 2000): at this round, solo reset (keep deficit) & reload">MaxRnd <input id="sd-maxrnd" value="${cfg.maxSessionRounds ?? 0}" style="width:100%;background:#1e293b;color:#f472b6;border:0;padding:3px;border-radius:4px;"></label>
         </div>
@@ -1428,7 +1428,7 @@
     updateSideLowBtn();
     if ($('sd-dyn-dice-wrap')) $('sd-dyn-dice-wrap').style.display = isDyn ? 'grid' : 'none';
     if ($('sd-dyn-guards-wrap')) $('sd-dyn-guards-wrap').style.display = isDyn ? 'grid' : 'none';
-    if ($('sd-wb-cap-wrap')) $('sd-wb-cap-wrap').style.display = (!isRlt && cfg.strategy === 'wait_b_trigger') ? 'grid' : 'none';
+    if ($('sd-wb-cap-wrap')) $('sd-wb-cap-wrap').style.display = (!isRlt && (cfg.strategy === 'wait_b_trigger' || cfg.strategy === 'multi_series')) ? 'grid' : 'none';
     if ($('sd-tiers-wrap')) $('sd-tiers-wrap').style.display = isEffectiveTiered() ? 'flex' : 'none';
     if ($('sd-low-wrap')) $('sd-low-wrap').style.display = isEffectiveScout() ? 'flex' : 'none';
     const showS0 = !isRlt && hasStepZeroRepeat(cfg.strategy);
@@ -1683,23 +1683,31 @@
       if (remCmd === 'START' && !running && !starting && !sess.recArmed) {
         const turnDevS = String(snap.series_turn_device_id || '');
         const turnSeqS = Number(snap.series_turn_seq) || 0;
-        if (cfg.strategy === 'multi_series' && turnDevS) {
+        if (cfg.strategy === 'multi_series') {
           sess.seriesTurnSeq = turnSeqS;
-          if (turnDevS !== deviceId) {
+          if (isWaitBTriggerWinGateBlocked()) {
+            sess.waitingTurnResume = false;
+            ensureWaitBTriggerGate();
+            $('sd-start').click();
+            return true;
+          }
+          if (turnDevS && turnDevS !== deviceId) {
             sess.waitingTurnResume = true;
             $('sd-status').textContent = "WAIT-T: Peer's turn in Series mode";
             saveState();
             if (trackerMode) renderTracker();
             return true;
           }
-          applySeriesTurnAssigned(
-            Number(snap.series_tier) || 1,
-            Number(snap.series_step),
-            String(snap.series_tier_loss_accum || '0'),
-            snap.series_ll_active,
-            Number(snap.series_ll_streak) || 0,
-            Number(snap.series_ll_consec_b) || 0
-          );
+          if (turnDevS === deviceId) {
+            applySeriesTurnAssigned(
+              Number(snap.series_tier) || 1,
+              Number(snap.series_step),
+              String(snap.series_tier_loss_accum || '0'),
+              snap.series_ll_active,
+              Number(snap.series_ll_streak) || 0,
+              Number(snap.series_ll_consec_b) || 0
+            );
+          }
         }
         $('sd-start').click();
         return true;
@@ -1783,8 +1791,7 @@
       } else if (aswSeqS > (Number(sess.autoSwitchSeq) || 0)) {
         sess.autoSwitchSeq = aswSeqS;
         if (snap.host_config && typeof snap.host_config === 'object') applyHostConfig(snap.host_config);
-        sess.goalCompleted = false;
-        sess.localGoalProfit = 0;
+        sess.goalCompleted = Boolean(snap.goal_completed);
         sess.lastGoalStr = cfg.profitGoal;
         sess.goalBaseline = snap.goal_baseline !== undefined ? (parseFloat(snap.goal_baseline) || 0) : sess.sessionProfit;
         resetToTier1Step1(1);
@@ -2003,7 +2010,7 @@
     if (cfg.strategy === 'multi_series') {
       if (!cfg.seriesGuard) return false;
       const { r, w } = soloWinStatsForGate();
-      if (r <= 0) return true;
+      if (r < WAIT_B_TRIGGER_WARMUP_ROUNDS) return true;
       return (w * 100) <= (WAIT_B_TRIGGER_WIN_GATE_PCT * r);
     }
     if (cfg.strategy !== 'wait_b_trigger' && lowLossTriggerCount(cfg, sess.tier) <= 0) return false;
@@ -2042,7 +2049,8 @@
   }
 
   function checkWaitBCycleReload() {
-    if (isRouletteActive() || cfg.strategy !== 'wait_b_trigger') return '';
+    if (isRouletteActive()) return '';
+    if (cfg.strategy !== 'wait_b_trigger' && !(cfg.strategy === 'multi_series' && cfg.seriesGuard)) return '';
     const { r, w } = soloWinStatsForGate();
     const cold = Math.max(0, parseInt(cfg.coldCapRounds || '0', 10) || 0);
     if (cold > 0 && r === cold && (w * 100) <= (WAIT_B_TRIGGER_WIN_GATE_PCT * r)) {
@@ -2057,6 +2065,9 @@
 
   function isInWarmup() {
     if (isRouletteActive()) return false;
+    if (cfg.strategy === 'multi_series') {
+      return Boolean(cfg.seriesGuard) && (Number(sess.rounds) || 0) < WAIT_B_TRIGGER_WARMUP_ROUNDS;
+    }
     if (cfg.strategy !== 'wait_b_trigger' && lowLossTriggerCount(cfg, sess.tier) <= 0) return false;
     return (Number(sess.rounds) || 0) < WAIT_B_TRIGGER_WARMUP_ROUNDS;
   }
@@ -2670,25 +2681,32 @@
       `<span style="color:${prog >= 0 ? '#34d399' : '#f87171'};font-weight:700;">${useSync ? 'Univ' : 'Device'}: ${formatNum(univP, dec)}</span> | <span style="color:${univD > 0 ? '#fb923c' : '#94a3b8'};font-weight:700;">Def: ${formatNum(univD, dec)}</span>${holdSumHtml}${timeSumHtml} | Run: ${runCnt}/${rows.length}<br>` +
       `Goal: ${goal > 0 ? `${formatNum(prog, dec)} / ${cfg.profitGoal} (${pct.toFixed(1)}%)` : 'Off'} | Rem: ${goal > 0 ? formatNum(rem, dec) : '-'}${acctLine}`;
     const trkRank = (r) => {
-      if (!r.online) return 8;
+      if (!r.online) return 11;
+      const sPos = (r.series_pos !== undefined && r.series_pos !== null) ? Number(r.series_pos) : -1;
+      const gs = String(r.gate_state || '').toLowerCase();
+      if (r.wait_def) return 5;
+      if (sPos === 0 && gs !== 'warm' && gs !== 'gate') return 0;
       if (r.running) {
-        const gs = String(r.gate_state || '').toLowerCase();
         if (gs === 'lowb') return 1;
         if (gs === 'lowl') return 2;
         if (gs === 'gate') return 3;
         if (gs === 'warm') return 4;
         return 0;
       }
-      if (r.wait_def) return 5;
+      if (r.wait_turn && sPos >= 0) return 1;
       if (r.wait_gate) return 6;
       if (r.wait_hold) return 7;
-      if (r.rec_wait) return 8;
-      return 9;
+      if (r.wait_turn) return 8;
+      if (r.rec_wait) return 9;
+      return 10;
     };
     const sortedRows = [...rows].sort((a, b) => {
       const ra = trkRank(a);
       const rb = trkRank(b);
       if (ra !== rb) return ra - rb;
+      const sa = (a.series_pos !== undefined && a.series_pos !== null && Number(a.series_pos) >= 0) ? Number(a.series_pos) : 999999;
+      const sb = (b.series_pos !== undefined && b.series_pos !== null && Number(b.series_pos) >= 0) ? Number(b.series_pos) : 999999;
+      if (ra === 1 && sa !== sb) return sa - sb;
       if (Boolean(a.is_host) !== Boolean(b.is_host)) return a.is_host ? -1 : 1;
       return String(a.device_name || a.device_id || '').localeCompare(String(b.device_name || b.device_id || ''));
     });
@@ -2709,7 +2727,7 @@
       else if (r.wait_def) { stLbl = 'WAIT-D'; stCol = '#fb923c'; }
       else if (r.wait_gate) { stLbl = 'WAIT-G'; stCol = '#fbbf24'; }
       else if (r.wait_hold) { const hr = esc(String(r.hold_rem || '').trim()); stLbl = hr ? `WAIT-H(${hr})` : 'WAIT-H'; stCol = '#facc15'; }
-      else if (r.wait_turn) { stLbl = 'WAIT-T'; stCol = '#facc15'; }
+      else if (r.wait_turn) { const spT = (useSync && Number(r.series_pos) >= 1) ? `#${Number(r.series_pos)}` : ''; stLbl = `WAIT-T${spT}`; stCol = '#facc15'; }
       else if (r.rec_wait) { stLbl = 'REC-WAIT'; stCol = '#fbbf24'; }
       const sb = esc(r.start_balance || '-');
       const lb = esc(r.balance || '-');
@@ -3943,6 +3961,7 @@
 
       const streakReqB = requiredStreakBCount();
       recordAllOutcomeStreak(after.isWin, streakReqB);
+      let gateWasActiveRound = false;
       if (isLowLossRound) {
         const llN = lowLossTriggerCount(cfg, sess.tier);
         sess.rounds += 1;
@@ -4009,6 +4028,7 @@
         // Low Bet (e.g. 0.1): excluded from Profit/Deficit; counts solo W/L only while wait_b_trigger warmup/<=70% gate is active
         commitActiveElapsed(false);
         const gateWasActive = isWaitBTriggerWinGateBlocked();
+        gateWasActiveRound = gateWasActive;
         if (gateWasActive) {
           sess.rounds += 1;
           sess.localRounds = (Number(sess.localRounds) || 0) + 1;
@@ -4058,17 +4078,24 @@
             $('sd-status').textContent = `Scout B 1/${sess.scoutWinsTarget || 2} WIN — waiting next B...`;
           }
         } else {
-          sess.scoutWinsRemaining = Math.max(1, Number(sess.scoutWinsTarget) || 1);
-          if (isWaitBTriggerWinGateBlocked()) {
-            const st = soloWinStatsForGate();
-            $('sd-status').textContent = st.r < WAIT_B_TRIGGER_WARMUP_ROUNDS
-              ? `Warmup ${st.r}/${WAIT_B_TRIGGER_WARMUP_ROUNDS} (${st.pct}%) — Low A on ${betStr}...`
-              : `Win% ${st.pct}% <= 70% (${st.w}/${st.r}) — Low A on ${betStr}...`;
+          if (cfg.strategy === 'multi_series' && !cfg.seriesWaitB && !isWaitBTriggerWinGateBlocked()) {
+            armScout(0);
+            const stClear = soloWinStatsForGate();
+            $('sd-status').textContent = `Eligible (${stClear.pct}% > 70%)! Firing Series Step ${sess.currentStep}...`;
           } else {
-            $('sd-status').textContent = `Scout A on ${betStr} — resetting Wait-${(sess.scoutWinsTarget || 1) > 1 ? 'BB' : 'B'}`;
+            sess.scoutWinsRemaining = Math.max(1, Number(sess.scoutWinsTarget) || 1);
+            if (isWaitBTriggerWinGateBlocked()) {
+              const st = soloWinStatsForGate();
+              $('sd-status').textContent = st.r < WAIT_B_TRIGGER_WARMUP_ROUNDS
+                ? `Warmup ${st.r}/${WAIT_B_TRIGGER_WARMUP_ROUNDS} (${st.pct}%) — Low A on ${betStr}...`
+                : `Win% ${st.pct}% <= 70% (${st.w}/${st.r}) — Low A on ${betStr}...`;
+            } else {
+              $('sd-status').textContent = `Scout A on ${betStr} — resetting Wait-${(sess.scoutWinsTarget || 1) > 1 ? 'BB' : 'B'}`;
+            }
           }
         }
         advanceSideOnRound(true);
+        ensureWaitBTriggerGate();
         if (cfg.syncUrl && gateWasActive && !isWaitBTriggerWinGateBlocked() && (sess.tier | 0) >= 2 && cfg.tier2GateWait && !enterHoldStop) {
           const bGc = captureLocalBalances();
           const sGc = await gmJson(buildSyncStateUrl(cfg.syncUrl, true, false, bGc), 'GET', null, 2000);
@@ -4296,19 +4323,28 @@
         sess.autoResumeAfterReload = false;
         $('sd-status').textContent = `WAIT-H: Hold before Step ${sess.currentStep} (Loss ${formatNum(holdLossEv, dec)})`;
       } else if (rotateTurnStop) {
-        commitActiveElapsed(true);
-        running = false;
-        sess.reloadWatchdogActive = false;
-        sess.autoResumeAfterReload = false;
-        $('sd-status').textContent = `WAIT-T: 1 loss → rotate T${sess.tier} S${sess.currentStep}`;
+        if (cfg.strategy === 'multi_series' && (isWaitBTriggerWinGateBlocked() || checkWaitBCycleReload())) {
+          // Dropped <=70% or hit Cold@/MaxR on this loss: baton still rotates to next eligible peer, while this device runs Warmup/Gate in parallel
+          sess.waitingTurnResume = false;
+        } else {
+          commitActiveElapsed(true);
+          running = false;
+          sess.reloadWatchdogActive = false;
+          sess.autoResumeAfterReload = false;
+          $('sd-status').textContent = `WAIT-T: 1 loss → rotate T${sess.tier} S${sess.currentStep}`;
+        }
       }
 
+      const becameEligibleSeries = Boolean(cfg.syncUrl && cfg.strategy === 'multi_series' && isScoutRound && gateWasActiveRound && !isWaitBTriggerWinGateBlocked());
+      const cycReasonEv = checkWaitBCycleReload();
       let syncHandledStop = false;
       let eventStopReason = '';
       let eventClrSeq = Number(sess.lastDeficitClearedSeq) || 0;
-      if (cfg.syncUrl && (!isScoutRound || enterHoldStop || (cfg.strategy === 'multi_series' && isLowLossRound))) {
+      if (cfg.syncUrl && (!isScoutRound || enterHoldStop || becameEligibleSeries || (cfg.strategy === 'multi_series' && (isLowLossRound || (cycReasonEv && hasOtherOnlinePeers()))))) {
         const bEv = captureLocalBalances();
         const mEv = getLocalStepMeta();
+        const rotateForCyc = Boolean(cycReasonEv && cfg.strategy === 'multi_series' && hasOtherOnlinePeers() && !isScoutRound && !hitMaxTierStop);
+        const effRotateTurn = Boolean(rotateTurnStop || rotateForCyc);
         const evPayload = {
           room: cfg.syncRoom || 'default',
           device_id: deviceId,
@@ -4322,7 +4358,8 @@
           tier_loss_accum: String(sess.tierLossAccum || 0),
           hit_max_tier: hitMaxTierStop,
           enter_hold: enterHoldStop,
-          rotate_turn: rotateTurnStop,
+          rotate_turn: effRotateTurn,
+          series_became_eligible: becameEligibleSeries,
           series_ll_event: Boolean(cfg.strategy === 'multi_series' && isLowLossRound),
           series_wait_b: Boolean(cfg.seriesWaitB),
           post_max_hold: Boolean(holdPostMax),
@@ -4337,7 +4374,7 @@
           max_tiers: maxTiers,
           step_bet: mEv.step_bet,
           wait_b: mEv.wait_b,
-          gate_state: getGateState() || 'run',
+          gate_state: cycReasonEv ? 'warm' : (getGateState() || 'run'),
           ll_info: getLowLossInfo(),
           max_step_tier: Number(sess.maxStepTier) || 0,
           max_step_num: Number(sess.maxStepNum) || 0,
@@ -4360,9 +4397,9 @@
           timer_elapsed: timerLimitSec() > 0 ? Math.min(timerLimitSec(), timerElapsedSec(currentActiveSec(), running ? null : cfg.maxRunMinutes)) : 0,
           decimals: dec,
         };
-        if (hitMaxTierStop || enterHoldStop || rotateTurnStop || cfg.strategy === 'multi_series' || cfg.isRecovery || (sess.tier >= 2 && hasOtherOnlinePeers())) {
+        if (hitMaxTierStop || enterHoldStop || rotateTurnStop || becameEligibleSeries || cfg.strategy === 'multi_series' || cfg.isRecovery || (sess.tier >= 2 && hasOtherOnlinePeers())) {
           let snap = await gmJson(`${cfg.syncUrl}/sync/event`, 'POST', evPayload, 2500);
-          if ((!snap || !snap.ok) && (hitMaxTierStop || enterHoldStop || rotateTurnStop)) {
+          if ((!snap || !snap.ok) && (hitMaxTierStop || enterHoldStop || rotateTurnStop || becameEligibleSeries)) {
             await bgSleep(350);
             snap = await gmJson(`${cfg.syncUrl}/sync/event`, 'POST', evPayload, 3000);
           }
@@ -4375,8 +4412,7 @@
             if (aswEvChanged) {
               sess.autoSwitchSeq = aswEvSeq;
               if (snap.host_config && typeof snap.host_config === 'object') applyHostConfig(snap.host_config);
-              sess.goalCompleted = false;
-              sess.localGoalProfit = 0;
+              sess.goalCompleted = Boolean(snap.goal_completed);
               sess.lastGoalStr = cfg.profitGoal;
               sess.goalBaseline = snap.goal_baseline !== undefined ? (parseFloat(snap.goal_baseline) || 0) : sess.sessionProfit;
               resetToTier1Step1(1);
@@ -4399,21 +4435,50 @@
                   ? `AutoSw ACTIVE → Base ${cfg.basePrice} / ${cfg.maxSteps}s (Goal ${snap.auto_switch_target || ''})`
                   : 'AutoSw COMPLETE — Restored Original Base & Steps!';
               }
-            } else if (rotateTurnStop) {
-              const tDevEv = String(snap.series_turn_device_id || '');
-              if (cfg.strategy === 'multi_series' && snap.series_ll_active !== undefined) {
-                sess.entryLowLossStreak = Number(snap.series_ll_streak) || 0;
-                sess.entryLowConsecB = Number(snap.series_ll_consec_b) || 0;
-                sess.waitingLowLoss = Boolean(snap.series_ll_active) && lowLossTriggerCount(cfg, sess.tier) > 0;
-                if (!sess.waitingLowLoss && isLowLossRound) armScout(cfg.seriesWaitB ? 1 : 0);
-              }
-              if (!tDevEv || tDevEv === deviceId) {
-                rotateTurnStop = false;
-                running = true;
-              } else {
-                sess.seriesTurnSeq = Number(snap.series_turn_seq) || 0;
+            } else if (becameEligibleSeries) {
+              const tDevElig = String(snap.series_turn_device_id || '');
+              sess.seriesTurnSeq = Number(snap.series_turn_seq) || 0;
+              if (tDevElig && tDevElig !== deviceId) {
                 sess.waitingTurnResume = true;
+                rotateTurnStop = true;
                 running = false;
+                commitActiveElapsed(true);
+                $('sd-status').textContent = 'WAIT-T: Eligible (>70%) — joined queue';
+              } else {
+                applySeriesTurnAssigned(
+                  Number(snap.series_tier) || 1,
+                  Number(snap.series_step),
+                  String(snap.series_tier_loss_accum || '0'),
+                  snap.series_ll_active,
+                  Number(snap.series_ll_streak) || 0,
+                  Number(snap.series_ll_consec_b) || 0
+                );
+                running = true;
+                $('sd-status').textContent = `Eligible (>70%)! Firing Series T${sess.tier} S${sess.currentStep}...`;
+              }
+            } else if (rotateTurnStop) {
+              if (isWaitBTriggerWinGateBlocked()) {
+                rotateTurnStop = false;
+                sess.waitingTurnResume = false;
+                running = true;
+                ensureWaitBTriggerGate();
+                $('sd-status').textContent = `Win% <= 70% — Low spinning in parallel (baton → peer)`;
+              } else {
+                const tDevEv = String(snap.series_turn_device_id || '');
+                if (cfg.strategy === 'multi_series' && snap.series_ll_active !== undefined) {
+                  sess.entryLowLossStreak = Number(snap.series_ll_streak) || 0;
+                  sess.entryLowConsecB = Number(snap.series_ll_consec_b) || 0;
+                  sess.waitingLowLoss = Boolean(snap.series_ll_active) && lowLossTriggerCount(cfg, sess.tier) > 0;
+                  if (!sess.waitingLowLoss && isLowLossRound) armScout(cfg.seriesWaitB ? 1 : 0);
+                }
+                if (!tDevEv || tDevEv === deviceId) {
+                  rotateTurnStop = false;
+                  running = true;
+                } else {
+                  sess.seriesTurnSeq = Number(snap.series_turn_seq) || 0;
+                  sess.waitingTurnResume = true;
+                  running = false;
+                }
               }
             } else if (cfg.strategy === 'multi_series' && snap.series_ll_active !== undefined) {
               sess.entryLowLossStreak = Number(snap.series_ll_streak) || 0;
@@ -4460,7 +4525,7 @@
       } else if (!cfg.syncUrl && cfg.autoSwitchEnabled) {
         if (hitMaxTierStop && (sess.tier | 0) >= 2 && !sess.soloAutoSwOrig) {
           const defGoal = formatNum(sess.recoveryDeficit, dec);
-          sess.soloAutoSwOrig = { basePrice: cfg.basePrice, maxSteps: cfg.maxSteps, profitGoal: cfg.profitGoal };
+          sess.soloAutoSwOrig = { basePrice: cfg.basePrice, maxSteps: cfg.maxSteps, profitGoal: cfg.profitGoal, goalBaseline: sess.goalBaseline };
           cfg.basePrice = String(cfg.autoSwitchBase || '10');
           cfg.maxSteps = Math.max(1, parseInt(cfg.autoSwitchSteps || '2', 10) || 2);
           cfg.profitGoal = defGoal;
@@ -4486,8 +4551,9 @@
             if ($('sd-base')) $('sd-base').value = cfg.basePrice;
             if ($('sd-steps')) $('sd-steps').value = String(cfg.maxSteps);
             if ($('sd-goal')) $('sd-goal').value = cfg.profitGoal;
-            sess.goalBaseline = sess.sessionProfit;
-            sess.goalCompleted = false;
+            sess.goalBaseline = Number(oSw.goalBaseline) || 0;
+            const origG = parseFloat(cfg.profitGoal) || 0;
+            sess.goalCompleted = origG > 0 && (sess.sessionProfit - sess.goalBaseline) >= origG;
             sess.lastGoalStr = cfg.profitGoal;
             sess.recoveryDeficit = 0;
             resetToTier1Step1(1);
@@ -4504,7 +4570,7 @@
         if (trackerMode) renderTracker();
         break;
       }
-      if (enterHoldStop || rotateTurnStop) {
+      if (enterHoldStop || (rotateTurnStop && !cycReasonEv)) {
         roundInFlight = false;
         saveState();
         render();
