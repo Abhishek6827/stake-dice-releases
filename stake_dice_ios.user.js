@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      5.1.6
+// @version      5.1.7
 // @description  Header tabs (Overlay/Inputs/Tracker) without Collapse/Expand bloat, Series (1-Loss Rotate), AutoSw, All-Bets streaks, persistent profile identity, and online-only Tracker.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
@@ -24,7 +24,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '5.1.6';
+  const APP_VERSION = '5.1.7';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -4334,8 +4334,6 @@
           is_recovery: Boolean(cfg.isRecovery),
           step: mEv.step,
           tier: mEv.tier,
-          played_step: played,
-          played_tier: effTier,
           max_tiers: maxTiers,
           step_bet: mEv.step_bet,
           wait_b: mEv.wait_b,

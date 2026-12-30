@@ -1,9 +1,9 @@
 {
-    "version":  "5.1.6",
-    "script_version":  "5.1.6",
-    "exe_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.1.6/StakeDiceOverlay.exe",
-    "download_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.1.6/StakeDiceOverlay.exe",
+    "version":  "5.1.7",
+    "script_version":  "5.1.7",
+    "exe_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.1.7/StakeDiceOverlay.exe",
+    "download_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.1.7/StakeDiceOverlay.exe",
     "script_url":  "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-    "sha256":  "0b4fd64176d73b3e291e4b71b1f1e9de26ff76832c1cc3f3f94583afbd388215",
-    "notes":  "v5.1.6: Fixed Series WAIT-T baton handoff stalls (Web Worker polling + server failover for idle/stopped peers) and added live room-wide per-tier Preview Hit% on Tier 1 and Tier 2."
+    "sha256":  "512569c5a3c15b7f048b0bc9aec7ae1d9a3392cded0f73052d17d0a38e1ea81e",
+    "notes":  "v5.1.7: Hotfix for Dice loop ReferenceError (removed duplicate played_tier: effTier line in Dice evPayload), keeping all v5.1.6 Series failover \u0026 per-tier Preview Hit% fixes."
 }
