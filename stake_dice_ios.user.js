@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      5.1.3
+// @version      5.1.4
 // @description  Header tabs (Overlay/Inputs/Tracker) without Collapse/Expand bloat, Series (1-Loss Rotate), AutoSw, All-Bets streaks, persistent profile identity, and online-only Tracker.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
@@ -24,7 +24,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '5.1.3';
+  const APP_VERSION = '5.1.4';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -559,6 +559,7 @@
       allMaxLossStreak: 0,
       allCurWinStreak: 0,
       allMaxWinStreak: 0,
+      allStreakConsecB: 0,
       waitingTurnResume: false,
       seriesTurnSeq: 0,
       autoSwitchSeq: 0,
@@ -1727,7 +1728,7 @@
           tierLossAccum: 0, recoveryDeficit: 0,
           holdStreakLoss: 0, holdUnlockedStep: 0, lastHoldPostMax: false, waitingHoldResume: false, waitingGateResume: false, waitingTurnResume: false, seriesTurnSeq: 0, autoSwitchSeq: 0, soloAutoSwOrig: null,
           rounds: 0, wins: 0, losses: 0, resets: 0, curLossStreak: 0, longestLossStreak: 0,
-          allCurLossStreak: 0, allMaxLossStreak: 0, allCurWinStreak: 0, allMaxWinStreak: 0,
+          allCurLossStreak: 0, allMaxLossStreak: 0, allCurWinStreak: 0, allMaxWinStreak: 0, allStreakConsecB: 0,
           maxStepTier: 0, maxStepNum: 0, maxStepBet: '', maxStepHits: 0,
           activeSeconds: 0, warmupElapsedSec: 0, timerBaseline: 0, timerCompleted: false, lastTimerStr: '', sessionProfit: 0, goalBaseline: 0, goalCompleted: false, lastGoalStr: '',
           startBalance: findLiveBalanceStr() || '', liveBalance: findLiveBalanceStr() || '',
@@ -2262,15 +2263,53 @@
     armScout(requiredScoutAfterLoss());
   }
 
-  function recordAllOutcomeStreak(won) {
+  function requiredStreakBCount() {
+    if (isRouletteActive()) return 0;
+    if (sess.waitingForB && (Number(sess.scoutWinsTarget) || 0) >= 2) return 2;
+    if (cfg.strategy === 'wait_b_dynamic') {
+      return ((sess.tier | 0) >= 2 || (sess.currentStep | 0) >= 3) ? 2 : 1;
+    }
+    if (cfg.strategy === 'dynamic_adaptive') {
+      if ((sess.tier | 0) >= 2 || (sess.currentStep | 0) >= 5) return 2;
+      return (sess.currentStep | 0) >= 3 ? 1 : 0;
+    }
+    if (cfg.strategy === 'wait_b_trigger' || cfg.strategy === 'wait_b_aa') return 1;
+    if (cfg.strategy === 'multi_series') return cfg.seriesWaitB ? 1 : 0;
+    if (sess.waitingForB || lowLossTriggerCount(cfg, sess.tier) > 0) return 1;
+    return 0;
+  }
+
+  function recordAllOutcomeStreak(won, reqB = null) {
+    const rb = reqB === null ? requiredStreakBCount() : Math.max(0, reqB | 0);
+    if (rb <= 0) {
+      sess.allStreakConsecB = 0;
+      if (won) {
+        sess.allCurWinStreak = (Number(sess.allCurWinStreak) || 0) + 1;
+        sess.allCurLossStreak = 0;
+        sess.allMaxWinStreak = Math.max(Number(sess.allMaxWinStreak) || 0, sess.allCurWinStreak);
+      } else {
+        sess.allCurLossStreak = (Number(sess.allCurLossStreak) || 0) + 1;
+        sess.allCurWinStreak = 0;
+        sess.allMaxLossStreak = Math.max(Number(sess.allMaxLossStreak) || 0, sess.allCurLossStreak);
+      }
+      return;
+    }
+    let cb = Number(sess.allStreakConsecB) || 0;
     if (won) {
-      sess.allCurWinStreak = (Number(sess.allCurWinStreak) || 0) + 1;
-      sess.allCurLossStreak = 0;
-      sess.allMaxWinStreak = Math.max(Number(sess.allMaxWinStreak) || 0, sess.allCurWinStreak);
+      cb += 1;
+      sess.allStreakConsecB = cb;
+      if (cb >= rb + 1) {
+        sess.allCurWinStreak = (Number(sess.allCurWinStreak) || 0) + 1;
+        sess.allCurLossStreak = 0;
+        sess.allMaxWinStreak = Math.max(Number(sess.allMaxWinStreak) || 0, sess.allCurWinStreak);
+      }
     } else {
-      sess.allCurLossStreak = (Number(sess.allCurLossStreak) || 0) + 1;
-      sess.allCurWinStreak = 0;
-      sess.allMaxLossStreak = Math.max(Number(sess.allMaxLossStreak) || 0, sess.allCurLossStreak);
+      if (cb >= rb) {
+        sess.allCurLossStreak = (Number(sess.allCurLossStreak) || 0) + 1;
+        sess.allCurWinStreak = 0;
+        sess.allMaxLossStreak = Math.max(Number(sess.allMaxLossStreak) || 0, sess.allCurLossStreak);
+      }
+      sess.allStreakConsecB = 0;
     }
   }
 
@@ -3840,7 +3879,8 @@
       let holdPostMax = false;
       let holdLossEv = 0;
 
-      recordAllOutcomeStreak(after.isWin);
+      const streakReqB = requiredStreakBCount();
+      recordAllOutcomeStreak(after.isWin, streakReqB);
       if (isLowLossRound) {
         const llN = lowLossTriggerCount(cfg, sess.tier);
         sess.rounds += 1;

@@ -1,9 +1,9 @@
 {
-    "version":  "5.1.3",
-    "script_version":  "5.1.3",
-    "exe_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.1.3/StakeDiceOverlay.exe",
-    "download_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.1.3/StakeDiceOverlay.exe",
+    "version":  "5.1.4",
+    "script_version":  "5.1.4",
+    "exe_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.1.4/StakeDiceOverlay.exe",
+    "download_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.1.4/StakeDiceOverlay.exe",
     "script_url":  "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-    "sha256":  "38248c49d9a24c2a802eb60c979d19e545c7b3eab4a4ede66bd976eb19100ece",
-    "notes":  "v5.1.3: Merged ALL-L/W streaks into main Tracker table (zero-flicker sync ticks) and fixed AutoSw peer auto-start/wait-clear."
+    "sha256":  "10c7636eeb35d4bab6a3fb4e594249bf94dcca4dfc4a1a2e58d58154833c952e",
+    "notes":  "v5.1.4: Method-aware ALL-L/W streak pattern (B-\u003eA / BB for Wait-B/BB/Dynamic/Series) and Host mode anti-auto-click guard."
 }
