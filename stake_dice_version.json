@@ -1,9 +1,9 @@
 {
-  "version": "5.2.5",
-  "script_version": "5.2.5",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.5/StakeDiceOverlay.exe",
-  "download_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.5/StakeDiceOverlay.exe",
+  "version": "5.2.6",
+  "script_version": "5.2.6",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.6/StakeDiceOverlay.exe",
+  "download_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.6/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "5b945ed0969aba9bc26975fc12fe934f48d23f8a58c03af867cc724daf2bc0d4",
-  "notes": "v5.2.5: Eliminate dead bottom space across stretched & compact Horizontal overlay layouts, responsive preview columns, & 980x505 scrollbar-free default."
+  "sha256": "31a0e9ccc554b019d02ca821cc7267dd8796ff7f0d238e2266b05dea8bfe636b",
+  "notes": "v5.2.6: Editable own Code box on Desktop tabs & Browser tabs, POST /sync/preset across PCs/LAN/Pub, & non-colliding preset sync."
 }

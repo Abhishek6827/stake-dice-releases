@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      5.2.5
+// @version      5.2.6
 // @description  Overlay Split View, responsive horizontal 3-col HUD, pauseable Universal Timer + Profit Rate, live-only device name dedup, and short Host Code sync.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
@@ -24,7 +24,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '5.2.5';
+  const APP_VERSION = '5.2.6';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -544,6 +544,7 @@
       gameMode: isRoulettePage() ? 'roulette' : 'dice',
       syncUrl: '',
       syncRoom: roomVal || 'default',
+      presetCode: String(currentTabSlot || 1),
       deviceName: '',
       customDeviceName: false,
     };
@@ -1282,8 +1283,10 @@
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;gap:4px;">
           <span style="color:#67e8f9;font-weight:700;">BET & PROGRESSION INPUTS</span>
           <div style="display:flex;gap:3px;align-items:center;">
-            <span style="color:#94a3b8;font-size:10px;">Code</span>
-            <input id="sd-preset-code" placeholder="1" title="Host Tab Code (e.g. 1, 2)" style="width:32px;background:#1e293b;color:#fbbf24;border:1px solid #334155;border-radius:4px;padding:2px 4px;text-align:center;font-weight:700;" />
+            <span style="color:#fbbf24;font-size:10px;">My</span>
+            <input id="sd-my-code" value="${cfg.presetCode || currentTabSlot}" title="Editable Code for this Tab" style="width:28px;background:#1e293b;color:#fbbf24;border:1px solid #334155;border-radius:4px;padding:2px 3px;text-align:center;font-weight:700;" />
+            <span style="color:#94a3b8;font-size:10px;">From</span>
+            <input id="sd-preset-code" placeholder="1" title="Copy inputs from Code (e.g. 1, 2)" style="width:28px;background:#1e293b;color:#67e8f9;border:1px solid #334155;border-radius:4px;padding:2px 3px;text-align:center;font-weight:700;" />
             <button id="sd-preset-load" type="button" style="background:#0284c7;color:#fff;border:0;border-radius:4px;padding:3px 6px;font-weight:700;cursor:pointer;">Sync</button>
           </div>
         </div>
@@ -3020,6 +3023,72 @@
     }
   }
 
+  function buildPresetPayload() {
+    return {
+      base_price: cfg.basePrice,
+      payout_multiplier: cfg.gameMult,
+      loss_multiplier: cfg.lossMult,
+      max_steps: String(cfg.maxSteps),
+      tier2_max_steps: String(cfg.tier2MaxSteps || 0),
+      max_tiers: String(cfg.maxTiers),
+      tier_multiplier: cfg.tierMult || '',
+      low_bet: cfg.lowBet,
+      enable_step_zero: Boolean(cfg.enableStepZero),
+      enable_tier2_step_zero: Boolean(cfg.enableTier2StepZero !== false),
+      low_loss_trigger: String(cfg.lowLossTrigger || 0),
+      tier2_low_loss_only: Boolean(cfg.tier2LowLossOnly),
+      hold_enabled: Boolean(cfg.holdEnabled),
+      hold_tier2_enabled: Boolean(cfg.holdTier2Enabled),
+      tier2_gate_wait: Boolean(cfg.tier2GateWait),
+      series_wait_b: Boolean(cfg.seriesWaitB),
+      series_guard: Boolean(cfg.seriesGuard),
+      auto_switch_enabled: Boolean(cfg.autoSwitchEnabled),
+      auto_switch_base: String(cfg.autoSwitchBase || '10'),
+      auto_switch_steps: String(cfg.autoSwitchSteps || 2),
+      hold_at_step: String(cfg.holdAtStep || 2),
+      cold_cap_rounds: String(cfg.coldCapRounds || 0),
+      max_session_rounds: String(cfg.maxSessionRounds || 0),
+      switch_after_step: String(cfg.switchAfterStep || 0),
+      after_multiplier: String(cfg.afterMult || '2'),
+      reload_at_step: String(cfg.reloadAtStep || 0),
+      reload_wait_seconds: String(cfg.reloadWaitSec || 10),
+      max_run_minutes: String(cfg.maxRunMinutes || '0'),
+      deep_shift_step: String(cfg.deepShiftStep || 0),
+      deep_payout: String(cfg.deepPayout || '2.0'),
+      deep_loss_multiplier: String(cfg.deepLossMult || '2.2'),
+      flip_on_losses: String(cfg.flipOnLosses || 0),
+      win_brake_pct: String(cfg.winBrakePct || 0),
+      jitter_pct: String(cfg.jitterPct || 0),
+      trail_lock_pct: String(cfg.trailLockPct || 0),
+      side_mode: normalizeSideMode(cfg.sideMode),
+      side_val: String(cfg.sideVal || '5'),
+      side_flip_low: Boolean(cfg.sideFlipLow),
+      disable_loop_on_reload: Boolean(cfg.disableLoopOnReload),
+      min_active_enabled: Boolean(cfg.minActiveEnabled),
+      min_active_devices: Number(cfg.minActiveDevices || 2),
+      interval: String(cfg.interval || 2.0),
+      profit_goal: String(cfg.profitGoal || '0'),
+      stop_loss: String(cfg.stopLoss || '0'),
+      deficit_ignore: String(cfg.deficitIgnore || '0'),
+      precision_mode: cfg.precision || 'auto',
+      strategy: cfg.strategy || 'multiplier',
+      game_mode: cfg.gameMode || 'dice',
+    };
+  }
+
+  let lastPubPresetSig = '';
+  async function publishPresetToHub(force = false) {
+    const base = cleanSyncBase(cfg.syncUrl);
+    if (!base) return;
+    const myCode = String(($('sd-my-code') ? $('sd-my-code').value : cfg.presetCode) || currentTabSlot || 1).trim();
+    if (!myCode) return;
+    const preset = buildPresetPayload();
+    const sig = `${base}|${myCode.toLowerCase()}|${JSON.stringify(preset)}`;
+    if (!force && sig === lastPubPresetSig) return;
+    lastPubPresetSig = sig;
+    await gmJson(`${base}/sync/preset`, 'POST', { code: myCode, preset }, base.startsWith('https://') ? 3500 : 1200);
+  }
+
   $('sd-trk').onclick = () => {
     setActiveTab(trackerMode ? 'overlay' : 'tracker');
   };
@@ -3145,9 +3214,11 @@
     cfg.precision = cfg.precision || 'auto';
     cfg.syncUrl = cleanSyncBase(cfg.syncUrl);
     cfg.syncRoom = String(($('sd-room') ? $('sd-room').value : cfg.syncRoom) || 'default').trim() || 'default';
+    if ($('sd-my-code')) cfg.presetCode = String($('sd-my-code').value || currentTabSlot || 1).trim() || String(currentTabSlot || 1);
     needsGameMult = true;
     saveState();
     render();
+    publishPresetToHub();
   }
 
   function populateDomFromCfg() {
@@ -3171,6 +3242,7 @@
     setVal('sd-dstep', cfg.deepShiftStep || 0);
     setVal('sd-dpayout', cfg.deepPayout || '2.0');
     setVal('sd-dmult', cfg.deepLossMult || '2.2');
+    setVal('sd-my-code', cfg.presetCode || String(currentTabSlot || 1));
     setVal('sd-flip', cfg.flipOnLosses || 0);
     setVal('sd-brake', cfg.winBrakePct || 0);
     setVal('sd-jit', cfg.jitterPct || 0);
@@ -3340,7 +3412,7 @@
     $('sd-room').addEventListener('change', () => switchRoomBucket($('sd-room').value));
   }
 
-  ['sd-base', 'sd-gmult', 'sd-mult', 'sd-steps', 'sd-t2steps', 'sd-tiers', 'sd-tmult', 'sd-low', 'sd-lowloss', 'sd-holdstep', 'sd-coldcap', 'sd-maxrnd', 'sd-swstep', 'sd-amult', 'sd-sidemode', 'sd-sideval', 'sd-dstep', 'sd-dpayout', 'sd-dmult', 'sd-flip', 'sd-brake', 'sd-jit', 'sd-trail', 'sd-rel', 'sd-rwait', 'sd-time', 'sd-swbase', 'sd-swsteps', 'sd-int', 'sd-goal', 'sd-sl', 'sd-strat', 'sd-game'].forEach((id) => {
+  ['sd-my-code', 'sd-base', 'sd-gmult', 'sd-mult', 'sd-steps', 'sd-t2steps', 'sd-tiers', 'sd-tmult', 'sd-low', 'sd-lowloss', 'sd-holdstep', 'sd-coldcap', 'sd-maxrnd', 'sd-swstep', 'sd-amult', 'sd-sidemode', 'sd-sideval', 'sd-dstep', 'sd-dpayout', 'sd-dmult', 'sd-flip', 'sd-brake', 'sd-jit', 'sd-trail', 'sd-rel', 'sd-rwait', 'sd-time', 'sd-swbase', 'sd-swsteps', 'sd-int', 'sd-goal', 'sd-sl', 'sd-strat', 'sd-game'].forEach((id) => {
     const el = $(id);
     if (!el) return;
     el.addEventListener('change', syncInputs);
@@ -5540,8 +5612,10 @@
         const snap = await gmJson(buildSyncStateUrl(cfg.syncUrl, running, sess.waitingDeficitResume, bPoll), 'GET', null, tOut);
         if (pollEpoch !== syncEpoch) continue;
         // While running, background poller checks stop_reason & device badge only; loop() mutates tier/step sequentially
-        if (applyUniversalSnapshot(snap, !running && !roundInFlight)) render();
-        else if (syncErrStreak >= 3 && (!snap || !String(snap.error || '').includes('Wrong room key'))) tryAutoReconnectSync();
+        if (applyUniversalSnapshot(snap, !running && !roundInFlight)) {
+          render();
+          publishPresetToHub();
+        } else if (syncErrStreak >= 3 && (!snap || !String(snap.error || '').includes('Wrong room key'))) tryAutoReconnectSync();
       } finally {
         syncPollBusy = false;
       }
