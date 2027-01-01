@@ -1,8 +1,9 @@
-﻿{
-  "version": "5.2.8",
-  "script_version": "5.2.8",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.8/StakeDiceOverlay.exe",
+{
+  "version": "5.2.9",
+  "script_version": "5.2.9",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.9/StakeDiceOverlay.exe",
+  "download_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.9/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "b87a5d45160fd7182245c63818c41d72eef2e6f23109b063c93028d2a75abf95",
-  "notes": "v5.2.8: Replaced F9 hide/unhide hotkey with Middle Mouse Button (VK_MBUTTON)."
+  "sha256": "7247243cce81cad5d47706b18b37eca0cfd8b4e06b54ede37959bf43456bc696",
+  "notes": "v5.2.9: Series + Guard Min Run eligible (>70%) floor (holds <N eligible idle in WAIT-T with zero Low bets, never stalls >=N active devices for warm/gate peers)."
 }

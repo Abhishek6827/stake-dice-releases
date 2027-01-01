@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      5.2.8
+// @version      5.2.9
 // @description  Overlay Split View, responsive horizontal 3-col HUD, pauseable Universal Timer + Profit Rate, live-only device name dedup, and short Host Code sync.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
@@ -24,7 +24,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '5.2.8';
+  const APP_VERSION = '5.2.9';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -1912,9 +1912,11 @@
             $('sd-start').click();
             return true;
           }
-          if (turnDevS && turnDevS !== deviceId) {
+          if ((turnDevS && turnDevS !== deviceId) || (!turnDevS && cfg.minActiveEnabled)) {
             sess.waitingTurnResume = true;
-            $('sd-status').textContent = "WAIT-T: Peer's turn in Series mode";
+            $('sd-status').textContent = !turnDevS
+              ? `WAIT-T: Waiting Min Run (${cfg.minActiveDevices} eligible >70%)...`
+              : "WAIT-T: Peer's turn in Series mode";
             saveState();
             if (trackerMode) renderTracker();
             return true;
@@ -2036,6 +2038,25 @@
             triggerDeficitResume = true;
             triggerResumeMsg = `YOUR TURN! Series T${sess.tier} S${sess.currentStep}...`;
           }
+        }
+      } else if (
+        running &&
+        cfg.strategy === 'multi_series' &&
+        cfg.syncUrl &&
+        snap.series_running &&
+        !isWaitBTriggerWinGateBlocked()
+      ) {
+        const turnDevRun = String(snap.series_turn_device_id || '');
+        if ((turnDevRun && turnDevRun !== deviceId) || (!turnDevRun && Boolean(cfg.minActiveEnabled))) {
+          running = false;
+          sess.waitingTurnResume = true;
+          sess.seriesTurnSeq = Number(snap.series_turn_seq) || 0;
+          commitActiveElapsed(true);
+          refreshStartBtn();
+          $('sd-status').textContent = !turnDevRun
+            ? `WAIT-T: Waiting Min Run (${cfg.minActiveDevices} eligible >70%)...`
+            : 'WAIT-T: Turn rotated to peer';
+          saveState();
         }
       }
       if (sess.waitingGateResume && !running) {
@@ -2470,6 +2491,7 @@
 
   function shouldEnterTier2GateWait() {
     if (!cfg.tier2GateWait || isRouletteActive() || (sess.tier | 0) < 2) return false;
+    if (cfg.strategy === 'multi_series') return false;
     if (isWaitBTriggerWinGateBlocked()) return false;
     const initS = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, sess.tier, cfg.enableTier2StepZero);
     return (sess.currentStep | 0) <= initS;
@@ -4064,6 +4086,29 @@
       const dozTag = isScout ? '3-Doz Scout' : `${dozenLabel(activeDozens[0])}+${dozenLabel(activeDozens[1])}`;
       $('sd-status').textContent = `Placing ${perDozStr}/doz (${dozTag})...`;
 
+      if (
+        cfg.strategy === 'multi_series' &&
+        cfg.syncUrl &&
+        !isWaitBTriggerWinGateBlocked() &&
+        latestSnap && latestSnap.ok && latestSnap.series_running
+      ) {
+        const curTDev = String(latestSnap.series_turn_device_id || '');
+        if ((curTDev && curTDev !== deviceId) || (!curTDev && Boolean(cfg.minActiveEnabled))) {
+          commitActiveElapsed(true);
+          running = false;
+          sess.waitingTurnResume = true;
+          sess.seriesTurnSeq = Number(latestSnap.series_turn_seq) || 0;
+          saveState();
+          refreshStartBtn();
+          $('sd-status').textContent = !curTDev
+            ? `WAIT-T: Waiting Min Run (${cfg.minActiveDevices} eligible >70%)...`
+            : "WAIT-T: Peer's turn in Series mode";
+          render();
+          if (trackerMode) renderTracker();
+          break;
+        }
+      }
+
       roundInFlight = true;
       const placed = await placeRouletteChipBet(activeDozens, perDoz);
       if (!running) { roundInFlight = false; break; }
@@ -4513,6 +4558,29 @@
           if (sGw && sGw.ok) { applyUniversalSnapshot(sGw, !running); render(); }
         });
         break;
+      }
+
+      if (
+        cfg.strategy === 'multi_series' &&
+        cfg.syncUrl &&
+        !isWaitBTriggerWinGateBlocked() &&
+        latestSnap && latestSnap.ok && latestSnap.series_running
+      ) {
+        const curTDev = String(latestSnap.series_turn_device_id || '');
+        if ((curTDev && curTDev !== deviceId) || (!curTDev && Boolean(cfg.minActiveEnabled))) {
+          commitActiveElapsed(true);
+          running = false;
+          sess.waitingTurnResume = true;
+          sess.seriesTurnSeq = Number(latestSnap.series_turn_seq) || 0;
+          saveState();
+          refreshStartBtn();
+          $('sd-status').textContent = !curTDev
+            ? `WAIT-T: Waiting Min Run (${cfg.minActiveDevices} eligible >70%)...`
+            : "WAIT-T: Peer's turn in Series mode";
+          render();
+          if (trackerMode) renderTracker();
+          break;
+        }
       }
 
       roundInFlight = true;
@@ -5095,12 +5163,14 @@
               hitMaxTierStop = false;
               rotateTurnStop = false;
               running = true;
-              if (cfg.strategy === 'multi_series' && snap.series_turn_device_id && snap.series_turn_device_id !== deviceId) {
+              if (cfg.strategy === 'multi_series' && snap.series_turn_device_id !== deviceId && (snap.series_turn_device_id || cfg.minActiveEnabled)) {
                 sess.waitingTurnResume = true;
                 sess.seriesTurnSeq = Number(snap.series_turn_seq) || 0;
                 running = false;
                 rotateTurnStop = true;
-                $('sd-status').textContent = 'WAIT-T: AutoSw rotated turn';
+                $('sd-status').textContent = !snap.series_turn_device_id
+                  ? `WAIT-T: AutoSw waiting Min Run (${cfg.minActiveDevices})`
+                  : 'WAIT-T: AutoSw rotated turn';
               } else {
                 $('sd-status').textContent = snap.auto_switch_active
                   ? `AutoSw ACTIVE → Base ${cfg.basePrice} / ${cfg.maxSteps}s (Goal ${snap.auto_switch_target || ''})`
@@ -5109,12 +5179,14 @@
             } else if (becameEligibleSeries) {
               const tDevElig = String(snap.series_turn_device_id || '');
               sess.seriesTurnSeq = Number(snap.series_turn_seq) || 0;
-              if (tDevElig && tDevElig !== deviceId) {
+              if ((tDevElig && tDevElig !== deviceId) || (!tDevElig && cfg.minActiveEnabled)) {
                 sess.waitingTurnResume = true;
                 rotateTurnStop = true;
                 running = false;
                 commitActiveElapsed(true);
-                $('sd-status').textContent = 'WAIT-T: Eligible (>70%) — joined queue';
+                $('sd-status').textContent = !tDevElig
+                  ? `WAIT-T: Eligible (>70%) — waiting Min Run (${cfg.minActiveDevices})`
+                  : 'WAIT-T: Eligible (>70%) — joined queue';
               } else {
                 applySeriesTurnAssigned(
                   Number(snap.series_tier) || 1,
@@ -5142,13 +5214,16 @@
                   sess.waitingLowLoss = Boolean(snap.series_ll_active) && lowLossTriggerCount(cfg, sess.tier) > 0;
                   if (!sess.waitingLowLoss && isLowLossRound) armScout(cfg.seriesWaitB ? 1 : 0);
                 }
-                if (!tDevEv || tDevEv === deviceId) {
+                if ((!tDevEv && !cfg.minActiveEnabled) || tDevEv === deviceId) {
                   rotateTurnStop = false;
                   running = true;
                 } else {
                   sess.seriesTurnSeq = Number(snap.series_turn_seq) || 0;
                   sess.waitingTurnResume = true;
                   running = false;
+                  if (!tDevEv) {
+                    $('sd-status').textContent = `WAIT-T: Waiting Min Run (${cfg.minActiveDevices} eligible >70%)...`;
+                  }
                 }
               }
             } else if (hitMaxTierStop) {
@@ -5530,6 +5605,26 @@
       sess.recoveryDeficit = curDef;
       enterTier2FromDeficit();
     }
+    if (
+      cfg.strategy === 'multi_series' &&
+      cfg.syncUrl &&
+      syncOnline &&
+      latestSnap && latestSnap.ok && latestSnap.series_running &&
+      !isWaitBTriggerWinGateBlocked()
+    ) {
+      const tMan = String(latestSnap.series_turn_device_id || '');
+      if ((tMan && tMan !== deviceId) || (!tMan && Boolean(cfg.minActiveEnabled))) {
+        sess.waitingTurnResume = true;
+        sess.seriesTurnSeq = Number(latestSnap.series_turn_seq) || 0;
+        refreshStartBtn();
+        $('sd-status').textContent = !tMan
+          ? `WAIT-T: Waiting Min Run (${cfg.minActiveDevices} eligible >70%)...`
+          : "WAIT-T: Peer's turn in Series mode";
+        saveState();
+        if (trackerMode) renderTracker();
+        return;
+      }
+    }
     startLoop();
   };
 
@@ -5639,7 +5734,27 @@
     }
     if (arePageControlsReady()) {
       $('sd-status').textContent = 'Watchdog recovered page — resuming Auto-Loop...';
-      startLoop();
+      if (
+      cfg.strategy === 'multi_series' &&
+      cfg.syncUrl &&
+      syncOnline &&
+      latestSnap && latestSnap.ok && latestSnap.series_running &&
+      !isWaitBTriggerWinGateBlocked()
+    ) {
+      const tMan = String(latestSnap.series_turn_device_id || '');
+      if ((tMan && tMan !== deviceId) || (!tMan && Boolean(cfg.minActiveEnabled))) {
+        sess.waitingTurnResume = true;
+        sess.seriesTurnSeq = Number(latestSnap.series_turn_seq) || 0;
+        refreshStartBtn();
+        $('sd-status').textContent = !tMan
+          ? `WAIT-T: Waiting Min Run (${cfg.minActiveDevices} eligible >70%)...`
+          : "WAIT-T: Peer's turn in Series mode";
+        saveState();
+        if (trackerMode) renderTracker();
+        return;
+      }
+    }
+    startLoop();
       return;
     }
     sess.autoResumeAfterReload = true;
@@ -5684,7 +5799,27 @@
               return;
             }
           }
-          startLoop();
+          if (
+      cfg.strategy === 'multi_series' &&
+      cfg.syncUrl &&
+      syncOnline &&
+      latestSnap && latestSnap.ok && latestSnap.series_running &&
+      !isWaitBTriggerWinGateBlocked()
+    ) {
+      const tMan = String(latestSnap.series_turn_device_id || '');
+      if ((tMan && tMan !== deviceId) || (!tMan && Boolean(cfg.minActiveEnabled))) {
+        sess.waitingTurnResume = true;
+        sess.seriesTurnSeq = Number(latestSnap.series_turn_seq) || 0;
+        refreshStartBtn();
+        $('sd-status').textContent = !tMan
+          ? `WAIT-T: Waiting Min Run (${cfg.minActiveDevices} eligible >70%)...`
+          : "WAIT-T: Peer's turn in Series mode";
+        saveState();
+        if (trackerMode) renderTracker();
+        return;
+      }
+    }
+    startLoop();
         } else if (!sess.waitingDeficitResume) {
           sess.reloadWatchdogActive = !cfg.disableLoopOnReload;
           saveState();
