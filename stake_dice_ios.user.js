@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      5.1.9
+// @version      5.2.0
 // @description  Header tabs (Overlay/Inputs/Tracker) without Collapse/Expand bloat, Series (1-Loss Rotate), AutoSw, All-Bets streaks, persistent profile identity, and online-only Tracker.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
@@ -24,7 +24,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '5.1.9';
+  const APP_VERSION = '5.2.0';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -591,6 +591,7 @@
       rLastDozens: null,
       rScoutActive: false,
       syncResetSeq: 0,
+      lastExecutedCmdSeq: 0,
       lastConfigSeq: -1,
       lastPatternSeq: -1,
       lastCmdSeq: -1,
@@ -1231,6 +1232,8 @@
   let syncDevs = 0;
   let syncErrStreak = 0;
   let syncReconnecting = false;
+  let syncEpoch = 0;
+  let resetClickGen = 0;
   let syncSessionElapsed = 0;
   let syncSessionRxMs = 0;
   let pendingUpdateUrl = '';
@@ -1315,11 +1318,35 @@
     return fRes;
   }
 
+  function makeActionId() {
+    return `${deviceId}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  }
+
   async function gmJson(url, method = 'GET', bodyObj = null, timeoutMs = 2500) {
-    const res = await gmText(url, method, bodyObj, timeoutMs, 'application/json');
+    const effTimeout = String(url || '').startsWith('https://') ? Math.max(timeoutMs, 5500) : timeoutMs;
+    const res = await gmText(url, method, bodyObj, effTimeout, 'application/json');
     if (!res.ok) return { ok: false, error: res.error || 'network error' };
     try { return JSON.parse(res.text || '{}'); }
     catch { return { ok: false, error: 'bad json' }; }
+  }
+
+  async function gmJsonRetry(url, method = 'GET', bodyObj = null, timeoutMs = 3500, attempts = 3) {
+    let payload = bodyObj;
+    if (String(method || 'GET').toUpperCase() === 'POST' && payload && typeof payload === 'object' && !payload.action_id) {
+      payload = Object.assign({}, payload, { action_id: makeActionId() });
+    }
+    let lastRes = { ok: false, error: 'network error' };
+    const nTries = Math.max(1, Number(attempts) || 1);
+    for (let i = 0; i < nTries; i++) {
+      lastRes = await gmJson(url, method, payload, timeoutMs);
+      if (lastRes && lastRes.ok) return lastRes;
+      const errStr = String((lastRes && lastRes.error) || '');
+      if (errStr.includes('Wrong room key') || errStr === 'bad json' || errStr.startsWith('http 400')) {
+        return lastRes;
+      }
+      if (i + 1 < nTries) await bgSleep(300 * (i + 1));
+    }
+    return lastRes;
   }
 
   function beaconTopicFor(seed, prefix = 'sddisc') {
@@ -1612,6 +1639,11 @@
     syncSessionRxMs = se > 0 ? Date.now() : 0;
     syncDevs = Number(snap.active_devices) || 0;
     const runDevs = Number(snap.running_devices) || 0;
+    const srvNow = Number(snap.server_now) || 0;
+    const isFreshTs = (tsVal) => {
+      const tv = Number(tsVal) || 0;
+      return srvNow > 0 && tv > 0 && (srvNow - tv) >= 0 && (srvNow - tv) <= 30.0;
+    };
     if (snap.deficit_cleared_seq !== undefined) {
       sess.lastDeficitClearedSeq = Number(snap.deficit_cleared_seq) || 0;
     }
@@ -1620,7 +1652,7 @@
 
     const cfgSeq = Number(snap.config_seq) || 0;
     if (Number(sess.lastConfigSeq) < 0 || sess.lastConfigSeq === undefined) {
-      sess.lastConfigSeq = cfgSeq;
+      sess.lastConfigSeq = (cfgSeq > 0 && isFreshTs(snap.config_ts)) ? Math.max(0, cfgSeq - 1) : cfgSeq;
     } else if (cfgSeq === 0 && Number(sess.lastConfigSeq) > 0) {
       // Fresh Hub restart with no Sync Inputs yet -> reset cursors without overwriting local inputs
       sess.lastConfigSeq = 0;
@@ -1645,7 +1677,7 @@
 
     const patSeq = Number(snap.pattern_seq) || 0;
     if (Number(sess.lastPatternSeq) < 0 || sess.lastPatternSeq === undefined) {
-      sess.lastPatternSeq = patSeq;
+      sess.lastPatternSeq = (patSeq > 0 && isFreshTs(snap.pattern_ts)) ? Math.max(0, patSeq - 1) : patSeq;
     } else if (patSeq === 0 && Number(sess.lastPatternSeq) > 0) {
       sess.lastPatternSeq = 0;
     } else if (patSeq > 0 && patSeq < Number(sess.lastPatternSeq)) {
@@ -1663,8 +1695,9 @@
     const cmdSeq = Number(snap.cmd_seq) || 0;
     const remCmd = String(snap.remote_cmd || '').toUpperCase();
     if (Number(sess.lastCmdSeq) < 0 || sess.lastCmdSeq === undefined) {
-      sess.lastCmdSeq = cmdSeq;
-    } else if (cmdSeq > Number(sess.lastCmdSeq)) {
+      sess.lastCmdSeq = (cmdSeq > 0 && isFreshTs(snap.cmd_ts)) ? Math.max(0, cmdSeq - 1) : cmdSeq;
+    }
+    if (cmdSeq > Number(sess.lastCmdSeq)) {
       sess.lastCmdSeq = cmdSeq;
       if (remCmd === 'STOP') {
         sess.waitingDeficitResume = false;
@@ -1715,8 +1748,11 @@
         return true;
       }
       if (remCmd === 'RELOAD_ALL') {
-        saveState();
-        location.reload();
+        if (cmdSeq !== (Number(sess.lastExecutedCmdSeq) || 0)) {
+          sess.lastExecutedCmdSeq = cmdSeq;
+          saveState();
+          location.reload();
+        }
         return true;
       }
       if (remCmd === 'MANUAL_BET') {
@@ -2626,6 +2662,7 @@
     const tLim = timerLimitSec();
     const tEl = tLim > 0 ? Math.min(tLim, timerElapsedSec(currentActiveSec(), running ? null : cfg.maxRunMinutes)) : 0;
     qs += `&timer_elapsed=${tEl.toFixed(1)}&timer_limit=${tLim.toFixed(1)}`;
+    qs += `&reset_seq=${Math.max(0, Number(sess.syncResetSeq) || 0)}`;
     return `${String(baseUrl || '').replace(/\/+$/, '')}/sync/state?${qs}`;
   }
 
@@ -2804,9 +2841,14 @@
     refreshTrackerNow();
   };
   $('sd-trk-reload').onclick = async () => {
+    syncEpoch += 1;
     $('sd-trk-reload').textContent = '...';
     if (cfg.syncUrl) {
-      await gmJson(`${cfg.syncUrl}/sync/command`, 'POST', { room: cfg.syncRoom || 'default', command: 'RELOAD_ALL' }, 2500);
+      $('sd-status').textContent = 'Sending Reload All...';
+      const relSnap = await gmJsonRetry(`${cfg.syncUrl}/sync/command`, 'POST', { room: cfg.syncRoom || 'default', command: 'RELOAD_ALL', action_id: makeActionId() }, 4000, 3);
+      if (relSnap && relSnap.ok && relSnap.cmd_seq !== undefined) {
+        sess.lastExecutedCmdSeq = Number(relSnap.cmd_seq) || 0;
+      }
     }
     saveState();
     location.reload();
@@ -2992,8 +3034,9 @@
       saveState();
       render();
       if (cfg.syncUrl) {
+        syncEpoch += 1;
         const bRec = captureLocalBalances();
-        gmJson(buildSyncStateUrl(cfg.syncUrl, running, sess.waitingDeficitResume, bRec), 'GET', null, 2000);
+        gmJsonRetry(buildSyncStateUrl(cfg.syncUrl, running, sess.waitingDeficitResume, bRec), 'GET', null, 3000, 2);
       }
     };
   }
@@ -3003,9 +3046,9 @@
     saveState();
     $('sd-status').textContent = `Connecting "${cfg.syncRoom}" (Local / LAN / Public)...`;
     let keyErrSnap = null;
-    const tryCandidate = async (url, timeoutMs) => {
+    const tryCandidate = async (url, timeoutMs, tries = 2) => {
       if (!url) return null;
-      const sp = await gmJson(buildSyncStateUrl(url), 'GET', null, timeoutMs);
+      const sp = await gmJsonRetry(buildSyncStateUrl(url), 'GET', null, timeoutMs, tries);
       if (sp && String(sp.error || '').includes('Wrong room key')) {
         keyErrSnap = sp;
         return null;
@@ -3014,10 +3057,10 @@
       return null;
     };
     const tried = [];
-    for (const [cand, tOut, lbl] of [[LOCAL_SYNC_URL, 700, 'Local PC'], [DEFAULT_SYNC_URL, 1400, 'PC LAN']]) {
+    for (const [cand, tOut, lbl, tr] of [[LOCAL_SYNC_URL, 900, 'Local PC', 1], [DEFAULT_SYNC_URL, 2000, 'PC LAN', 2]]) {
       if (tried.includes(cand)) continue;
       tried.push(cand);
-      const hit = await tryCandidate(cand, tOut);
+      const hit = await tryCandidate(cand, tOut, tr);
       if (hit) {
         cfg.syncUrl = cand;
         saveState();
@@ -3032,7 +3075,7 @@
     const lanUrl = cleanSyncBase(lanUrlRaw);
     if (lanUrl && !tried.includes(lanUrl)) {
       tried.push(lanUrl);
-      const lanHit = await tryCandidate(lanUrl, 1600);
+      const lanHit = await tryCandidate(lanUrl, 2200, 2);
       if (lanHit) {
         cfg.syncUrl = lanUrl;
         saveState();
@@ -3303,9 +3346,15 @@
     $('sd-status').textContent = `Step reset to ${minStep} (Stats kept)`;
   };
 
-  $('sd-reset').onclick = () => {
-    if (running || starting) return;
+  $('sd-reset').onclick = async () => {
+    if (running || starting) {
+      $('sd-status').textContent = 'Stop Auto-Loop first before Reset!';
+      return;
+    }
     reloadTimerToken += 1;
+    syncEpoch += 1;
+    resetClickGen += 1;
+    const myRstGen = resetClickGen;
     syncInputs();
     clearGuardsAndSplit();
     const minStep = initialStepForStrategy(cfg.strategy, cfg.gameMode);
@@ -3322,16 +3371,30 @@
       activeSeconds: 0, warmupElapsedSec: 0, timerBaseline: 0, timerCompleted: false, lastTimerStr: '', sessionProfit: 0, goalBaseline: 0, goalCompleted: false, lastGoalStr: '',
       startBalance: resetBal, liveBalance: resetBal,
       localProfit: 0, localGoalProfit: 0, localRounds: 0, localWins: 0, localLosses: 0,
-      stepHits: {}, rDozens: null, rLastDozens: null, rScoutActive: false,
+      stepHits: {}, tierStepHits: {}, tierRealRounds: {}, rDozens: null, rLastDozens: null, rScoutActive: false,
       autoResumeAfterReload: false, waitingDeficitResume: false, recArmed: false, reloadWatchdogActive: false,
     });
     refreshStartBtn();
     saveState();
     render();
     if (cfg.syncUrl) {
-      gmJson(`${cfg.syncUrl}/sync/reset`, 'POST', { room: cfg.syncRoom || 'default' });
+      $('sd-status').textContent = 'Resetting local & Sync room...';
+      const rstRes = await gmJsonRetry(`${cfg.syncUrl}/sync/reset`, 'POST', { room: cfg.syncRoom || 'default', action_id: makeActionId() }, 4500, 3);
+      if (myRstGen !== resetClickGen) return;
+      if (rstRes && rstRes.ok) {
+        const rs = Number(rstRes.reset_seq) || 0;
+        if (rs > (Number(sess.syncResetSeq) || 0)) sess.syncResetSeq = rs;
+        latestSnap = rstRes;
+        syncOnline = true;
+        saveState();
+        render();
+        $('sd-status').textContent = 'Stats, Split & Guards reset (Synced!)';
+      } else {
+        $('sd-status').textContent = `Reset local OK — Sync Reset failed (${(rstRes && rstRes.error) || 'offline'})`;
+      }
+    } else {
+      $('sd-status').textContent = 'Stats, Split & Guards reset (core inputs kept)';
     }
-    $('sd-status').textContent = 'Stats, Split & Guards reset (core inputs kept)';
   };
 
   function arePageControlsReady() {
@@ -3727,13 +3790,11 @@
           timer_limit: timerLimitSec(),
           timer_elapsed: timerLimitSec() > 0 ? Math.min(timerLimitSec(), timerElapsedSec(currentActiveSec(), running ? null : cfg.maxRunMinutes)) : 0,
           decimals: dec,
+          action_id: makeActionId(),
+          client_reset_seq: Math.max(0, Number(sess.syncResetSeq) || 0),
         };
         if (hitMaxTierStop || cfg.isRecovery || (sess.tier >= 2 && hasOtherOnlinePeers())) {
-          let snap = await gmJson(`${cfg.syncUrl}/sync/event`, 'POST', evPayload, 2500);
-          if ((!snap || !snap.ok) && hitMaxTierStop) {
-            await bgSleep(350);
-            snap = await gmJson(`${cfg.syncUrl}/sync/event`, 'POST', evPayload, 3000);
-          }
+          const snap = await gmJsonRetry(`${cfg.syncUrl}/sync/event`, 'POST', evPayload, 4000, hitMaxTierStop ? 3 : 2);
           if (snap && snap.ok) {
             const eventClrSeq = Number(snap.deficit_cleared_seq) || 0;
             const eventStopReason = String(snap.stop_reason || '');
@@ -4408,13 +4469,12 @@
           timer_limit: timerLimitSec(),
           timer_elapsed: timerLimitSec() > 0 ? Math.min(timerLimitSec(), timerElapsedSec(currentActiveSec(), running ? null : cfg.maxRunMinutes)) : 0,
           decimals: dec,
+          action_id: makeActionId(),
+          client_reset_seq: Math.max(0, Number(sess.syncResetSeq) || 0),
         };
         if (hitMaxTierStop || enterHoldStop || rotateTurnStop || becameEligibleSeries || cfg.strategy === 'multi_series' || cfg.isRecovery || (sess.tier >= 2 && hasOtherOnlinePeers())) {
-          let snap = await gmJson(`${cfg.syncUrl}/sync/event`, 'POST', evPayload, 2500);
-          if ((!snap || !snap.ok) && (hitMaxTierStop || enterHoldStop || rotateTurnStop || becameEligibleSeries)) {
-            await bgSleep(350);
-            snap = await gmJson(`${cfg.syncUrl}/sync/event`, 'POST', evPayload, 3000);
-          }
+          const critEv = Boolean(hitMaxTierStop || enterHoldStop || rotateTurnStop || becameEligibleSeries || cfg.strategy === 'multi_series');
+          const snap = await gmJsonRetry(`${cfg.syncUrl}/sync/event`, 'POST', evPayload, 4000, critEv ? 3 : 2);
           if (snap && snap.ok) {
             eventClrSeq = Number(snap.deficit_cleared_seq) || 0;
             eventStopReason = String(snap.stop_reason || '');
@@ -4693,10 +4753,12 @@
       $('sd-start').style.background = '#dc2626';
       $('sd-status').textContent = 'Running...';
       if (cfg.syncUrl) {
-        gmJson(`${cfg.syncUrl}/sync/prepare`, 'POST', { room: cfg.syncRoom || 'default', profit_goal: cfg.profitGoal || '0' }, 2000)
-          .then(() => gmJson(buildSyncStateUrl(cfg.syncUrl, true, false, bStart), 'GET', null, 2000))
+        syncEpoch += 1;
+        const startEp = syncEpoch;
+        gmJsonRetry(`${cfg.syncUrl}/sync/prepare`, 'POST', { room: cfg.syncRoom || 'default', profit_goal: cfg.profitGoal || '0', action_id: makeActionId() }, 4000, 3)
+          .then(() => gmJsonRetry(buildSyncStateUrl(cfg.syncUrl, true, false, bStart), 'GET', null, 3500, 2))
           .then((snap0) => {
-            if (snap0 && snap0.ok) {
+            if (startEp === syncEpoch && snap0 && snap0.ok) {
               applyUniversalSnapshot(snap0, !roundInFlight);
               render();
             }
@@ -4783,7 +4845,7 @@
       if (cfg.syncUrl) {
         const bEv = captureLocalBalances();
         const mEv = getLocalStepMeta();
-        const snap = await gmJson(`${cfg.syncUrl}/sync/event`, 'POST', {
+        const evMan = {
           room: cfg.syncRoom || 'default',
           device_id: deviceId,
           device_name: getDeviceDisplayName(),
@@ -4807,7 +4869,10 @@
           timer_limit: timerLimitSec(),
           timer_elapsed: timerLimitSec() > 0 ? Math.min(timerLimitSec(), timerElapsedSec(currentActiveSec(), running ? null : cfg.maxRunMinutes)) : 0,
           decimals: dec,
-        });
+          action_id: makeActionId(),
+          client_reset_seq: Math.max(0, Number(sess.syncResetSeq) || 0),
+        };
+        const snap = await gmJsonRetry(`${cfg.syncUrl}/sync/event`, 'POST', evMan, 4000, 2);
         applyUniversalSnapshot(snap, true);
       }
       saveState();
@@ -4823,6 +4888,7 @@
     reloadTimerToken += 1;
     if (running) {
       running = false;
+      syncEpoch += 1;
       sess.autoResumeAfterReload = false;
       sess.waitingDeficitResume = false;
       sess.recArmed = false;
@@ -4834,11 +4900,12 @@
       if (trackerMode) renderTracker();
       if (cfg.syncUrl) {
         const bStop = captureLocalBalances();
-        gmJson(buildSyncStateUrl(cfg.syncUrl, false, false, bStop), 'GET', null, 2000);
+        gmJsonRetry(buildSyncStateUrl(cfg.syncUrl, false, false, bStop), 'GET', null, 3000, 2);
       }
       return;
     }
     if (cfg.isRecovery && sess.recArmed && !sess.waitingDeficitResume) {
+      syncEpoch += 1;
       sess.recArmed = false;
       sess.autoResumeAfterReload = false;
       refreshStartBtn();
@@ -4847,7 +4914,7 @@
       if (trackerMode) renderTracker();
       if (cfg.syncUrl) {
         const bStop = captureLocalBalances();
-        gmJson(buildSyncStateUrl(cfg.syncUrl, false, false, bStop), 'GET', null, 2000);
+        gmJsonRetry(buildSyncStateUrl(cfg.syncUrl, false, false, bStop), 'GET', null, 3000, 2);
       }
       return;
     }
@@ -4938,10 +5005,12 @@
       await bgSleep(fastSeries ? 450 : 1500);
       if (!cfg.syncUrl || syncPollBusy || roundInFlight || starting || manualBusy) continue;
       syncPollBusy = true;
+      const pollEpoch = syncEpoch;
       try {
-        const tOut = cfg.syncUrl.startsWith('https://') ? 4000 : 2500;
+        const tOut = cfg.syncUrl.startsWith('https://') ? 5500 : 2500;
         const bPoll = captureLocalBalances();
         const snap = await gmJson(buildSyncStateUrl(cfg.syncUrl, running, sess.waitingDeficitResume, bPoll), 'GET', null, tOut);
+        if (pollEpoch !== syncEpoch) continue;
         // While running, background poller checks stop_reason & device badge only; loop() mutates tier/step sequentially
         if (applyUniversalSnapshot(snap, !running && !roundInFlight)) render();
         else if (syncErrStreak >= 3 && (!snap || !String(snap.error || '').includes('Wrong room key'))) tryAutoReconnectSync();
