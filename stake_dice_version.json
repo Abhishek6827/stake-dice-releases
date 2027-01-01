@@ -1,9 +1,9 @@
 {
-    "version":  "5.2.1",
-    "script_version":  "5.2.1",
-    "exe_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.1/StakeDiceOverlay.exe",
-    "download_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.1/StakeDiceOverlay.exe",
-    "script_url":  "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-    "sha256":  "8be3ae6fe21dc7df5f2cb1e252edb9fc107fff9c2be5ab6b55173af86767052c",
-    "notes":  "v5.2.1: Tier-1/1-tier Deficit tracking, highest-priority Deficit StopLoss (beats AutoSw/WAIT-D), fixed frozen WAIT-D/WAIT-T status on StopLoss, \u0026 added IgnDef (Deficit Ignore \u003c= X) input."
+  "version": "5.2.2",
+  "script_version": "5.2.2",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.2/StakeDiceOverlay.exe",
+  "download_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.2/StakeDiceOverlay.exe",
+  "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
+  "sha256": "6a28396577a085f5ca242d1c2a0152effda29aa36f380d95d3216d2ff48a542c",
+  "notes": "v5.2.2: Single-window Chrome-style Overlay tabs (+) with background multi-hub hosting & browser multi-tab/room (INR+USDT) storage isolation."
 }

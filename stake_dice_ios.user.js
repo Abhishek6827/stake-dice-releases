@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      5.2.1
-// @description  Header tabs (Overlay/Inputs/Tracker) without Collapse/Expand bloat, Series (1-Loss Rotate), AutoSw, All-Bets streaks, persistent profile identity, and online-only Tracker.
+// @version      5.2.2
+// @description  Header tabs + Chrome multi-tab room/device isolation (INR+USDT), Series (1-Loss Rotate), AutoSw, All-Bets streaks, and online-only Tracker.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
 // @run-at       document-idle
@@ -24,7 +24,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '5.2.1';
+  const APP_VERSION = '5.2.2';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -88,6 +88,9 @@
   const LOCAL_SYNC_URL = 'http://127.0.0.1:18765';
   const STORAGE_KEY = 'stake_dice_hud_v2_state';
   const PROFILE_ID_KEY = 'stake_dice_shared_identity_v1';
+  const OPEN_TABS_KEY = 'stake_dice_open_tabs_v1';
+  const TAB_SLOT_SESSION_KEY = 'stake_dice_tab_slot_v1';
+  const TAB_HEARTBEAT_TTL_MS = 12000;
   const GAME_MODE_LABELS = {
     dice: 'Dice',
     roulette: 'Roulette (2-Doz)',
@@ -379,10 +382,82 @@
     return formatNum(twoPhase(base), dec);
   }
 
-  function loadSharedIdentity() {
+  function normalizeRoomKey(raw) {
+    const clean = String(raw || 'default').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '_');
+    return clean || 'default';
+  }
+
+  function storageKeyForBucket(room, slot) {
+    const r = normalizeRoomKey(room);
+    const s = Math.max(1, parseInt(slot, 10) || 1);
+    if (r === 'default' && s === 1) return STORAGE_KEY;
+    return `${STORAGE_KEY}__r_${r}__s_${s}`;
+  }
+
+  function sharedIdentityKeyForBucket(room, slot) {
+    const r = normalizeRoomKey(room);
+    const s = Math.max(1, parseInt(slot, 10) || 1);
+    if (r === 'default' && s === 1) return PROFILE_ID_KEY;
+    return `${PROFILE_ID_KEY}__r_${r}__s_${s}`;
+  }
+
+  function readOpenTabsRegistry() {
+    const now = Date.now();
+    const out = {};
+    try {
+      const raw = JSON.parse(localStorage.getItem(OPEN_TABS_KEY) || '{}');
+      if (raw && typeof raw === 'object') {
+        for (const [tok, rec] of Object.entries(raw)) {
+          if (rec && typeof rec === 'object' && (now - (Number(rec.ts) || 0)) <= TAB_HEARTBEAT_TTL_MS) {
+            out[tok] = rec;
+          }
+        }
+      }
+    } catch {}
+    return out;
+  }
+
+  function writeOpenTabsRegistry(reg) {
+    try { localStorage.setItem(OPEN_TABS_KEY, JSON.stringify(reg)); } catch {}
+  }
+
+  const runtimeTabToken = `tab-${Math.random().toString(36).slice(2, 9)}-${Date.now().toString(36)}`;
+
+  function resolveInitialTabMeta() {
+    let ss = null;
+    try {
+      const rawSs = sessionStorage.getItem(TAB_SLOT_SESSION_KEY);
+      if (rawSs) ss = JSON.parse(rawSs);
+    } catch {}
+    const reg = readOpenTabsRegistry();
+    const ssToken = ss && ss.token ? String(ss.token) : '';
+    const activeSlots = new Set();
+    const usedNames = new Set();
+    for (const [tok, rec] of Object.entries(reg)) {
+      if (ssToken && tok === ssToken) continue;
+      const sl = parseInt(rec.slot, 10) || 0;
+      if (sl >= 1) activeSlots.add(sl);
+      if (rec.dev) usedNames.add(String(rec.dev).trim());
+    }
+    const ssSlot = ss ? (parseInt(ss.slot, 10) || 0) : 0;
+    const wasSameTab = Boolean(ss && ssSlot >= 1 && !activeSlots.has(ssSlot));
+    let slot = ssSlot;
+    if (!wasSameTab) {
+      slot = 1;
+      while (activeSlots.has(slot)) slot += 1;
+    }
+    const room = wasSameTab ? normalizeRoomKey(ss.room || 'default') : 'default';
+    return { slot, room, wasSameTab, ss: ss || {}, usedNames };
+  }
+
+  const initTabMeta = resolveInitialTabMeta();
+  let currentTabSlot = initTabMeta.slot;
+  let currentTabRoom = initTabMeta.room;
+
+  function loadSharedIdentity(room = currentTabRoom, slot = currentTabSlot) {
     try {
       if (typeof GM_getValue === 'function') {
-        const raw = GM_getValue(PROFILE_ID_KEY, '');
+        const raw = GM_getValue(sharedIdentityKeyForBucket(room, slot), '');
         if (raw) {
           const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
           if (parsed && typeof parsed === 'object') return parsed;
@@ -392,10 +467,10 @@
     return {};
   }
 
-  function saveSharedIdentity(id, dName, customFlag) {
+  function saveSharedIdentity(id, dName, customFlag, room = currentTabRoom, slot = currentTabSlot) {
     try {
       if (typeof GM_setValue === 'function') {
-        GM_setValue(PROFILE_ID_KEY, JSON.stringify({
+        GM_setValue(sharedIdentityKeyForBucket(room, slot), JSON.stringify({
           deviceId: String(id || ''),
           deviceName: String(dName || ''),
           customDeviceName: Boolean(customFlag),
@@ -404,18 +479,16 @@
     } catch {}
   }
 
-  function loadState() {
+  function loadState(room = currentTabRoom, slot = currentTabSlot) {
     try {
-      return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+      return JSON.parse(localStorage.getItem(storageKeyForBucket(room, slot)) || '{}');
     } catch {
       return {};
     }
   }
 
-  const sharedIdentity = loadSharedIdentity();
-  const saved = loadState();
-  const cfg = Object.assign(
-    {
+  function makeDefaultCfg(roomVal = 'default') {
+    return {
       basePrice: RESET_DEFAULTS.basePrice,
       gameMult: RESET_DEFAULTS.gameMult,
       lossMult: RESET_DEFAULTS.lossMult,
@@ -470,12 +543,19 @@
       strategy: 'multiplier',
       gameMode: isRoulettePage() ? 'roulette' : 'dice',
       syncUrl: '',
-      syncRoom: 'default',
+      syncRoom: roomVal || 'default',
       deviceName: '',
       customDeviceName: false,
-    },
+    };
+  }
+
+  const sharedIdentity = loadSharedIdentity(currentTabRoom, currentTabSlot);
+  const saved = loadState(currentTabRoom, currentTabSlot);
+  const cfg = Object.assign(
+    makeDefaultCfg(currentTabRoom),
     saved.cfg || {}
   );
+  cfg.syncRoom = String(cfg.syncRoom || currentTabRoom || 'default').trim() || 'default';
 
   function detectDefaultDeviceName() {
     const ua = String(navigator.userAgent || '');
@@ -494,32 +574,56 @@
     return 'Mobile';
   }
 
-  function getDeviceDisplayName() {
-    const cur = String(cfg.deviceName || '').trim();
-    return cur || detectDefaultDeviceName();
+  function defaultDeviceNameForSlot(slot = currentTabSlot, usedNames = null) {
+    const base = detectDefaultDeviceName();
+    const s = Math.max(1, parseInt(slot, 10) || 1);
+    const used = usedNames instanceof Set ? usedNames : new Set();
+    let cand = s <= 1 ? base : `${base} ${s}`;
+    let n = Math.max(2, s);
+    while (used.has(cand)) {
+      cand = `${base} ${n}`;
+      n += 1;
+    }
+    return cand.slice(0, 24);
   }
 
-  if (!cfg.customDeviceName && sharedIdentity.customDeviceName && sharedIdentity.deviceName) {
+  function getDeviceDisplayName() {
+    const cur = String(cfg.deviceName || '').trim();
+    return cur || defaultDeviceNameForSlot(currentTabSlot);
+  }
+
+  if (initTabMeta.wasSameTab && initTabMeta.ss.customDeviceName && initTabMeta.ss.deviceName && !cfg.customDeviceName) {
+    cfg.deviceName = String(initTabMeta.ss.deviceName).trim().slice(0, 24);
+    cfg.customDeviceName = true;
+  } else if (!cfg.customDeviceName && sharedIdentity.customDeviceName && sharedIdentity.deviceName) {
     cfg.deviceName = String(sharedIdentity.deviceName).trim().slice(0, 24);
     cfg.customDeviceName = true;
-  } else if (!cfg.deviceName && sharedIdentity.deviceName) {
+  } else if (!cfg.deviceName && sharedIdentity.deviceName && currentTabSlot <= 1) {
     cfg.deviceName = String(sharedIdentity.deviceName).trim().slice(0, 24);
   }
   if (!cfg.deviceName) {
-    cfg.deviceName = detectDefaultDeviceName();
+    cfg.deviceName = defaultDeviceNameForSlot(currentTabSlot, initTabMeta.usedNames);
+  } else if (!cfg.customDeviceName && initTabMeta.usedNames.has(String(cfg.deviceName).trim())) {
+    cfg.deviceName = defaultDeviceNameForSlot(currentTabSlot, initTabMeta.usedNames);
   }
   if (!cfg.customDeviceName && navigator.userAgentData && typeof navigator.userAgentData.getHighEntropyValues === 'function') {
     navigator.userAgentData.getHighEntropyValues(['model']).then((uaInfo) => {
       const mdl = String((uaInfo && uaInfo.model) || '').trim();
       if (mdl && !cfg.customDeviceName) {
-        cfg.deviceName = mdl.slice(0, 24);
+        const suffix = currentTabSlot >= 2 ? ` ${currentTabSlot}` : '';
+        cfg.deviceName = `${mdl}${suffix}`.slice(0, 24);
         if (typeof saveState === 'function') saveState();
+        if (typeof heartbeatTabRegistry === 'function') heartbeatTabRegistry();
         if (typeof trackerMode !== 'undefined' && trackerMode && typeof renderTracker === 'function') renderTracker();
       }
     }).catch(() => {});
   }
-  const deviceId = saved.deviceId || sharedIdentity.deviceId || `mob-${Math.random().toString(36).slice(2, 10)}`;
-  saveSharedIdentity(deviceId, cfg.deviceName, cfg.customDeviceName);
+  let deviceId = saved.deviceId || sharedIdentity.deviceId || (
+    currentTabSlot <= 1 && currentTabRoom === 'default'
+      ? `mob-${Math.random().toString(36).slice(2, 10)}`
+      : `tab${currentTabSlot}-${Math.random().toString(36).slice(2, 10)}`
+  );
+  saveSharedIdentity(deviceId, cfg.deviceName, cfg.customDeviceName, cfg.syncRoom, currentTabSlot);
 
   const sess = Object.assign(
     {
@@ -1247,9 +1351,52 @@
     return Math.abs(r) <= 1e-10 ? 0 : r;
   }
 
+  function heartbeatTabRegistry() {
+    const rKey = normalizeRoomKey(cfg.syncRoom || currentTabRoom);
+    const devLbl = String(cfg.deviceName || defaultDeviceNameForSlot(currentTabSlot)).trim();
+    const reg = readOpenTabsRegistry();
+    reg[runtimeTabToken] = {
+      token: runtimeTabToken,
+      slot: currentTabSlot,
+      room: rKey,
+      dev: devLbl,
+      ts: Date.now(),
+    };
+    writeOpenTabsRegistry(reg);
+    try {
+      sessionStorage.setItem(TAB_SLOT_SESSION_KEY, JSON.stringify({
+        slot: currentTabSlot,
+        room: rKey,
+        token: runtimeTabToken,
+        deviceName: devLbl,
+        customDeviceName: Boolean(cfg.customDeviceName),
+      }));
+    } catch {}
+  }
+
+  function releaseTabRegistry() {
+    try {
+      const reg = readOpenTabsRegistry();
+      if (reg && reg[runtimeTabToken]) {
+        delete reg[runtimeTabToken];
+        writeOpenTabsRegistry(reg);
+      }
+    } catch {}
+  }
+
+  heartbeatTabRegistry();
+  setInterval(heartbeatTabRegistry, 4000);
+  window.addEventListener('beforeunload', releaseTabRegistry);
+  window.addEventListener('pagehide', releaseTabRegistry);
+
   function saveState() {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ cfg, sess, deviceId })); } catch {}
-    saveSharedIdentity(deviceId, cfg.deviceName, cfg.customDeviceName);
+    const rKey = normalizeRoomKey(cfg.syncRoom || currentTabRoom);
+    currentTabRoom = rKey;
+    try {
+      localStorage.setItem(storageKeyForBucket(rKey, currentTabSlot), JSON.stringify({ cfg, sess, deviceId }));
+    } catch {}
+    saveSharedIdentity(deviceId, cfg.deviceName, cfg.customDeviceName, rKey, currentTabSlot);
+    heartbeatTabRegistry();
   }
 
   const NTFY_BEACON_BASE = 'https://ntfy.sh';
@@ -2848,7 +2995,14 @@
       cfg.customDeviceName = true;
     } else {
       cfg.customDeviceName = false;
-      cfg.deviceName = detectDefaultDeviceName();
+      const regNow = readOpenTabsRegistry();
+      const others = new Set(
+        Object.entries(regNow)
+          .filter(([t]) => t !== runtimeTabToken)
+          .map(([, r]) => String((r && r.dev) || '').trim())
+          .filter(Boolean)
+      );
+      cfg.deviceName = defaultDeviceNameForSlot(currentTabSlot, others);
     }
     saveState();
     renderTracker();
@@ -2922,13 +3076,197 @@
     render();
   }
 
+  function populateDomFromCfg() {
+    const setVal = (id, val) => { const el = $(id); if (el) el.value = String(val ?? ''); };
+    setVal('sd-base', cfg.basePrice);
+    setVal('sd-gmult', cfg.gameMult);
+    setVal('sd-mult', cfg.lossMult);
+    setVal('sd-steps', cfg.maxSteps);
+    setVal('sd-t2steps', cfg.tier2MaxSteps > 0 ? cfg.tier2MaxSteps : '');
+    setVal('sd-tiers', cfg.maxTiers);
+    setVal('sd-tmult', cfg.tierMult || '');
+    setVal('sd-low', cfg.lowBet);
+    setVal('sd-lowloss', cfg.lowLossTrigger || 0);
+    setVal('sd-holdstep', cfg.holdAtStep ?? 2);
+    setVal('sd-coldcap', cfg.coldCapRounds || 0);
+    setVal('sd-maxrnd', cfg.maxSessionRounds || 0);
+    setVal('sd-swstep', cfg.switchAfterStep || 0);
+    setVal('sd-amult', cfg.afterMult);
+    setVal('sd-sidemode', normalizeSideMode(cfg.sideMode));
+    setVal('sd-sideval', cfg.sideVal || '5');
+    setVal('sd-dstep', cfg.deepShiftStep || 0);
+    setVal('sd-dpayout', cfg.deepPayout || '2.0');
+    setVal('sd-dmult', cfg.deepLossMult || '2.2');
+    setVal('sd-flip', cfg.flipOnLosses || 0);
+    setVal('sd-brake', cfg.winBrakePct || 0);
+    setVal('sd-jit', cfg.jitterPct || 0);
+    setVal('sd-trail', cfg.trailLockPct || 0);
+    setVal('sd-rel', cfg.reloadAtStep || 0);
+    setVal('sd-rwait', cfg.reloadWaitSec ?? 10);
+    setVal('sd-time', cfg.maxRunMinutes ?? '0');
+    setVal('sd-swbase', cfg.autoSwitchBase || '10');
+    setVal('sd-swsteps', cfg.autoSwitchSteps || 2);
+    setVal('sd-int', cfg.interval);
+    setVal('sd-goal', cfg.profitGoal);
+    setVal('sd-sl', cfg.stopLoss);
+    setVal('sd-defign', cfg.deficitIgnore ?? '0');
+    setVal('sd-strat', cfg.strategy);
+    setVal('sd-game', normalizeGameMode(cfg.gameMode));
+    setVal('sd-room', cfg.syncRoom || 'default');
+    applyGameModeVisibility();
+    updateReloadStopBtn();
+    if (typeof updateRecBtn === 'function') updateRecBtn();
+  }
+
+  function applyFreshSessForSwitch(savedSess) {
+    const ss = savedSess && typeof savedSess === 'object' ? savedSess : {};
+    const initStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, 1, cfg.enableTier2StepZero);
+    sess.currentStep = ss.currentStep !== undefined ? ss.currentStep : initStep;
+    sess.tier = ss.tier !== undefined ? ss.tier : 1;
+    sess.tierLossAccum = Number(ss.tierLossAccum) || 0;
+    sess.recoveryDeficit = Number(ss.recoveryDeficit) || 0;
+    sess.holdStreakLoss = Number(ss.holdStreakLoss) || 0;
+    sess.holdUnlockedStep = Number(ss.holdUnlockedStep) || 0;
+    sess.lastHoldPostMax = Boolean(ss.lastHoldPostMax);
+    sess.waitingHoldResume = false;
+    sess.waitingGateResume = false;
+    sess.waitingDeficitResume = false;
+    sess.waitingTurnResume = false;
+    sess.recArmed = false;
+    sess.waitingForB = Boolean(ss.waitingForB);
+    sess.waitingLowLoss = Boolean(ss.waitingLowLoss);
+    sess.entryLowLossStreak = Number(ss.entryLowLossStreak) || 0;
+    sess.entryLowConsecB = Number(ss.entryLowConsecB) || 0;
+    sess.scoutWinsRemaining = Number(ss.scoutWinsRemaining) || 0;
+    sess.scoutWinsTarget = Number(ss.scoutWinsTarget) || 0;
+    sess.aaLossStreak = Number(ss.aaLossStreak) || 0;
+    sess.rollingOutcomes = Array.isArray(ss.rollingOutcomes) ? ss.rollingOutcomes : [];
+    sess.winBrakeActive = Boolean(ss.winBrakeActive);
+    sess.rollSide = ss.rollSide || 'over';
+    sess.sideRoundCount = Number(ss.sideRoundCount) || 0;
+    sess.sideLastFlipActiveSec = Number(ss.sideLastFlipActiveSec) || 0;
+    sess.peakGoalProfit = Number(ss.peakGoalProfit) || 0;
+    sess.patTag = String(ss.patTag || '');
+    sess.preSplitStrategy = String(ss.preSplitStrategy || '');
+    sess.rounds = Number(ss.rounds) || 0;
+    sess.wins = Number(ss.wins) || 0;
+    sess.losses = Number(ss.losses) || 0;
+    sess.resets = Number(ss.resets) || 0;
+    sess.curLossStreak = Number(ss.curLossStreak) || 0;
+    sess.longestLossStreak = Number(ss.longestLossStreak) || 0;
+    sess.allCurLossStreak = Number(ss.allCurLossStreak) || 0;
+    sess.allMaxLossStreak = Number(ss.allMaxLossStreak) || 0;
+    sess.allCurWinStreak = Number(ss.allCurWinStreak) || 0;
+    sess.allMaxWinStreak = Number(ss.allMaxWinStreak) || 0;
+    sess.allLossBSeen = Boolean(ss.allLossBSeen);
+    sess.curWinStreak = Number(ss.curWinStreak) || 0;
+    sess.maxStepTier = Number(ss.maxStepTier) || 1;
+    sess.maxStepNum = Number(ss.maxStepNum) || 0;
+    sess.maxStepBet = String(ss.maxStepBet || '');
+    sess.maxStepHits = Number(ss.maxStepHits) || 0;
+    sess.profit = Number(ss.profit) || 0;
+    sess.goalProfit = Number(ss.goalProfit) || 0;
+    sess.activeSeconds = Number(ss.activeSeconds) || 0;
+    sess.warmupElapsedSec = Number(ss.warmupElapsedSec) || 0;
+    sess.timerBaseline = Number(ss.timerBaseline) || 0;
+    sess.lastTimerStr = String(ss.lastTimerStr || '');
+    sess.timerCompleted = Boolean(ss.timerCompleted);
+    sess.startBalance = String(ss.startBalance || '');
+    sess.liveBalance = String(ss.liveBalance || '');
+    sess.goalCompleted = Boolean(ss.goalCompleted);
+    sess.autoSwitchOrig = ss.autoSwitchOrig || null;
+    sess.autoSwitchSeq = Number(ss.autoSwitchSeq) || 0;
+    sess.lastConfigSeq = Number(ss.lastConfigSeq ?? -1);
+    sess.lastCmdSeq = Number(ss.lastCmdSeq ?? -1);
+    sess.lastResetSeq = Number(ss.lastResetSeq ?? -1);
+    sess.lastPatternSeq = Number(ss.lastPatternSeq ?? -1);
+    sess.lastDeficitClearedSeq = 0;
+    sess.lastReloadCmdSeq = -1;
+    sess.deficitWaitSeq = 0;
+    sess.deficitWakeSeq = 0;
+    sess.lastWasLow = false;
+    sess.lastWasWarmup = false;
+    sess.lastBet = 0;
+    sess.lastBetStr = '';
+  }
+
+  function switchRoomBucket(rawRoom) {
+    const nextRoomDisp = String(rawRoom || 'default').trim() || 'default';
+    const nextRoom = normalizeRoomKey(nextRoomDisp);
+    const curRoom = normalizeRoomKey(cfg.syncRoom || currentTabRoom);
+    if (nextRoom === curRoom) {
+      cfg.syncRoom = nextRoomDisp;
+      saveState();
+      return;
+    }
+    if (running) {
+      if ($('sd-room')) $('sd-room').value = cfg.syncRoom || 'default';
+      $('sd-status').textContent = 'Stop loop before switching Key!';
+      return;
+    }
+    saveState();
+    currentTabRoom = nextRoom;
+    syncEpoch += 1;
+    syncOnline = false;
+    latestSnap = {};
+    syncErrStreak = 0;
+    syncDevs = 0;
+    lastAppliedStopReason = '';
+    const keepDevName = String(cfg.deviceName || '').trim();
+    const keepCustom = Boolean(cfg.customDeviceName);
+    const keepTab = activeTab;
+    const keepTracker = trackerMode;
+    const nextSaved = loadState(nextRoom, currentTabSlot);
+    const nextShared = loadSharedIdentity(nextRoom, currentTabSlot);
+    if (nextSaved && nextSaved.cfg) {
+      Object.assign(cfg, makeDefaultCfg(nextRoomDisp), nextSaved.cfg);
+      cfg.syncRoom = nextRoomDisp;
+      if (!cfg.deviceName) cfg.deviceName = keepDevName || defaultDeviceNameForSlot(currentTabSlot);
+      if (keepCustom && !cfg.customDeviceName) {
+        cfg.deviceName = keepDevName;
+        cfg.customDeviceName = true;
+      }
+      deviceId = nextSaved.deviceId || nextShared.deviceId || `tab${currentTabSlot}-${nextRoom.slice(0, 6)}-${Math.random().toString(36).slice(2, 8)}`;
+      applyFreshSessForSwitch(nextSaved.sess || {});
+    } else {
+      Object.assign(cfg, makeDefaultCfg(nextRoomDisp));
+      cfg.syncRoom = nextRoomDisp;
+      cfg.syncUrl = '';
+      cfg.deviceName = keepDevName || defaultDeviceNameForSlot(currentTabSlot);
+      cfg.customDeviceName = keepCustom;
+      cfg.activeTab = keepTab;
+      cfg.trackerMode = keepTracker;
+      deviceId = nextShared.deviceId || `tab${currentTabSlot}-${nextRoom.slice(0, 6)}-${Math.random().toString(36).slice(2, 8)}`;
+      applyFreshSessForSwitch({});
+    }
+    if ($('sd-sync-st')) {
+      $('sd-sync-st').textContent = cfg.syncUrl ? '...' : 'Off';
+      $('sd-sync-st').style.color = '#64748b';
+    }
+    needsGameMult = true;
+    saveState();
+    populateDomFromCfg();
+    refreshStartBtn();
+    if (trackerMode) {
+      renderTracker();
+      refreshTrackerNow();
+    } else {
+      render();
+    }
+    $('sd-status').textContent = `Switched Key "${nextRoomDisp}" (${cfg.deviceName})`;
+  }
+
   $('sd-noreload').onclick = () => {
     cfg.disableLoopOnReload = !cfg.disableLoopOnReload;
     updateReloadStopBtn();
     saveState();
   };
 
-  ['sd-base', 'sd-gmult', 'sd-mult', 'sd-steps', 'sd-t2steps', 'sd-tiers', 'sd-tmult', 'sd-low', 'sd-lowloss', 'sd-holdstep', 'sd-coldcap', 'sd-maxrnd', 'sd-swstep', 'sd-amult', 'sd-sidemode', 'sd-sideval', 'sd-dstep', 'sd-dpayout', 'sd-dmult', 'sd-flip', 'sd-brake', 'sd-jit', 'sd-trail', 'sd-rel', 'sd-rwait', 'sd-time', 'sd-swbase', 'sd-swsteps', 'sd-int', 'sd-goal', 'sd-sl', 'sd-strat', 'sd-game', 'sd-room'].forEach((id) => {
+  if ($('sd-room')) {
+    $('sd-room').addEventListener('change', () => switchRoomBucket($('sd-room').value));
+  }
+
+  ['sd-base', 'sd-gmult', 'sd-mult', 'sd-steps', 'sd-t2steps', 'sd-tiers', 'sd-tmult', 'sd-low', 'sd-lowloss', 'sd-holdstep', 'sd-coldcap', 'sd-maxrnd', 'sd-swstep', 'sd-amult', 'sd-sidemode', 'sd-sideval', 'sd-dstep', 'sd-dpayout', 'sd-dmult', 'sd-flip', 'sd-brake', 'sd-jit', 'sd-trail', 'sd-rel', 'sd-rwait', 'sd-time', 'sd-swbase', 'sd-swsteps', 'sd-int', 'sd-goal', 'sd-sl', 'sd-strat', 'sd-game'].forEach((id) => {
     const el = $(id);
     if (!el) return;
     el.addEventListener('change', syncInputs);
@@ -3057,8 +3395,14 @@
   }
 
   $('sd-sync-def').onclick = async () => {
-    cfg.syncRoom = String(($('sd-room') ? $('sd-room').value : cfg.syncRoom) || 'default').trim() || 'default';
-    saveState();
+    const typedRoom = String(($('sd-room') ? $('sd-room').value : cfg.syncRoom) || 'default').trim() || 'default';
+    if (normalizeRoomKey(typedRoom) !== normalizeRoomKey(cfg.syncRoom)) {
+      switchRoomBucket(typedRoom);
+      if (running) return;
+    } else {
+      cfg.syncRoom = typedRoom;
+      saveState();
+    }
     $('sd-status').textContent = `Connecting "${cfg.syncRoom}" (Local / LAN / Public)...`;
     let keyErrSnap = null;
     const tryCandidate = async (url, timeoutMs, tries = 2) => {
@@ -3072,7 +3416,11 @@
       return null;
     };
     const tried = [];
-    for (const [cand, tOut, lbl, tr] of [[LOCAL_SYNC_URL, 900, 'Local PC', 1], [DEFAULT_SYNC_URL, 2000, 'PC LAN', 2]]) {
+    const candidates = [[LOCAL_SYNC_URL, 900, 'Local PC', 1], [DEFAULT_SYNC_URL, 2000, 'PC LAN', 2]];
+    for (const extraPort of [18767, 18769, 18771, 18773, 18775]) {
+      candidates.push([`http://127.0.0.1:${extraPort}`, 450, `Local Tab :${extraPort}`, 1]);
+    }
+    for (const [cand, tOut, lbl, tr] of candidates) {
       if (tried.includes(cand)) continue;
       tried.push(cand);
       const hit = await tryCandidate(cand, tOut, tr);
