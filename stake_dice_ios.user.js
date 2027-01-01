@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      5.1.8
+// @version      5.1.9
 // @description  Header tabs (Overlay/Inputs/Tracker) without Collapse/Expand bloat, Series (1-Loss Rotate), AutoSw, All-Bets streaks, persistent profile identity, and online-only Tracker.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
@@ -24,7 +24,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '5.1.8';
+  const APP_VERSION = '5.1.9';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -1249,18 +1249,19 @@
 
   function rawFetchText(url, method, headers, bodyStr, timeoutMs) {
     return new Promise((resolve) => {
+      let settled = false;
       const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const timer = setTimeout(() => {
-        if (ctrl) ctrl.abort();
-        resolve({ ok: false, text: '', error: 'timeout' });
-      }, timeoutMs + 200);
+      const done = (val) => { if (!settled) { settled = true; clearTimeout(timer); resolve(val); } };
+      const abortReq = () => { if (ctrl) { try { ctrl.abort(); } catch {} } done({ ok: false, text: '', error: 'timeout' }); };
+      const timer = setTimeout(abortReq, timeoutMs + 200);
+      bgSleep(timeoutMs + 250).then(() => { if (!settled) abortReq(); });
       fetch(url, { method, headers, body: bodyStr, signal: ctrl ? ctrl.signal : undefined })
         .then(async (r) => {
-          clearTimeout(timer);
-          if (!r.ok) return resolve({ ok: false, text: '', error: `http ${r.status}` });
-          resolve({ ok: true, text: (await r.text()) || '' });
+          if (settled) return;
+          if (!r.ok) return done({ ok: false, text: '', error: `http ${r.status}` });
+          done({ ok: true, text: (await r.text()) || '' });
         })
-        .catch(() => { clearTimeout(timer); resolve({ ok: false, text: '', error: 'fetch failed' }); });
+        .catch(() => done({ ok: false, text: '', error: 'fetch failed' }));
     });
   }
 
@@ -1269,6 +1270,7 @@
       let settled = false;
       const done = (val) => { if (!settled) { settled = true; clearTimeout(guard); resolve(val); } };
       const guard = setTimeout(() => done({ ok: false, text: '', error: 'timeout' }), timeoutMs + 300);
+      bgSleep(timeoutMs + 350).then(() => { if (!settled) done({ ok: false, text: '', error: 'timeout' }); });
       try {
         gmReq({
           method,
@@ -1953,15 +1955,25 @@
       }
     }
     const liveDefNow = parseFloat(snap.universal_deficit) || 0;
-    if (running && snap.stop_reason) {
+    if (snap.stop_reason) {
+      const hadActiveOrWait = Boolean(
+        running || sess.waitingDeficitResume || sess.waitingHoldResume ||
+        sess.waitingGateResume || sess.waitingTurnResume || sess.recArmed || sess.rScoutActive
+      );
       running = false;
       sess.waitingDeficitResume = false;
+      sess.waitingHoldResume = false;
+      sess.waitingGateResume = false;
+      sess.waitingTurnResume = false;
       sess.recArmed = false;
       sess.reloadWatchdogActive = false;
+      sess.autoResumeAfterReload = false;
       sess.rScoutActive = false;
-      refreshStartBtn();
-      saveState();
-      $('sd-status').textContent = String(snap.stop_reason);
+      if (hadActiveOrWait) {
+        refreshStartBtn();
+        saveState();
+        $('sd-status').textContent = String(snap.stop_reason);
+      }
     } else if (running && cfg.isRecovery && liveDefNow <= 0) {
       enterRecWaitStandby('Universal Deficit = 0! Back to REC-WAIT standby');
       return true;
@@ -3671,7 +3683,7 @@
         running = false;
         sess.reloadWatchdogActive = false;
         sess.autoResumeAfterReload = false;
-        $('sd-status').textContent = `STOPPED: Max Tier ${sess.tier} Step ${cfg.maxSteps} hit!`;
+        $('sd-status').textContent = `STOPPED: Max Tier ${sess.tier} Step ${effectiveMaxSteps(cfg, sess.tier)} hit!`;
       }
 
       let syncHandledStop = false;
@@ -4315,7 +4327,7 @@
         running = false;
         sess.reloadWatchdogActive = false;
         sess.autoResumeAfterReload = false;
-        $('sd-status').textContent = `STOPPED: Max Tier ${sess.tier} Step ${cfg.maxSteps} hit!`;
+        $('sd-status').textContent = `STOPPED: Max Tier ${sess.tier} Step ${effectiveMaxSteps(cfg, sess.tier)} hit!`;
       } else if (enterHoldStop) {
         commitActiveElapsed(true);
         running = false;
@@ -4480,6 +4492,18 @@
                   running = false;
                 }
               }
+            } else if (hitMaxTierStop) {
+              if (cfg.strategy === 'multi_series' && snap.series_ll_active !== undefined) {
+                sess.entryLowLossStreak = Number(snap.series_ll_streak) || 0;
+                sess.entryLowConsecB = Number(snap.series_ll_consec_b) || 0;
+                sess.waitingLowLoss = Boolean(snap.series_ll_active) && lowLossTriggerCount(cfg, sess.tier) > 0;
+              }
+              // Anchor wait sequences BEFORE arming waitingDeficitResume & calling applyUniversalSnapshot
+              sess.deficitWaitSeq = eventClrSeq;
+              sess.deficitWakeSeq = Math.max(Number(sess.deficitWakeSeq) || 0, Number(snap.wake_seq) || 0);
+              if (!eventStopReason && uDefEv > 0) {
+                sess.waitingDeficitResume = true;
+              }
             } else if (cfg.strategy === 'multi_series' && snap.series_ll_active !== undefined) {
               sess.entryLowLossStreak = Number(snap.series_ll_streak) || 0;
               sess.entryLowConsecB = Number(snap.series_ll_consec_b) || 0;
@@ -4487,13 +4511,6 @@
               sess.waitingLowLoss = sLlNow;
               if (sLlNow) armScout(0);
               else if (isLowLossRound) armScout(cfg.seriesWaitB ? 1 : 0);
-            } else if (hitMaxTierStop) {
-              // Anchor wait sequences BEFORE arming waitingDeficitResume & calling applyUniversalSnapshot
-              sess.deficitWaitSeq = eventClrSeq;
-              sess.deficitWakeSeq = Math.max(Number(sess.deficitWakeSeq) || 0, Number(snap.wake_seq) || 0);
-              if (!eventStopReason && uDefEv > 0) {
-                sess.waitingDeficitResume = true;
-              }
             } else if (enterHoldStop) {
               if (!eventStopReason) sess.waitingHoldResume = true;
             } else if (cfg.isRecovery && !eventStopReason && uDefEv <= 0) {
@@ -4676,15 +4693,14 @@
       $('sd-start').style.background = '#dc2626';
       $('sd-status').textContent = 'Running...';
       if (cfg.syncUrl) {
-        Promise.all([
-          gmJson(`${cfg.syncUrl}/sync/prepare`, 'POST', { room: cfg.syncRoom || 'default', profit_goal: cfg.profitGoal || '0' }, 2000),
-          gmJson(buildSyncStateUrl(cfg.syncUrl, true, false, bStart), 'GET', null, 2000),
-        ]).then(([, snap0]) => {
-          if (snap0 && snap0.ok) {
-            applyUniversalSnapshot(snap0, !roundInFlight);
-            render();
-          }
-        });
+        gmJson(`${cfg.syncUrl}/sync/prepare`, 'POST', { room: cfg.syncRoom || 'default', profit_goal: cfg.profitGoal || '0' }, 2000)
+          .then(() => gmJson(buildSyncStateUrl(cfg.syncUrl, true, false, bStart), 'GET', null, 2000))
+          .then((snap0) => {
+            if (snap0 && snap0.ok) {
+              applyUniversalSnapshot(snap0, !roundInFlight);
+              render();
+            }
+          });
       }
       loop().catch((err) => {
         running = false;

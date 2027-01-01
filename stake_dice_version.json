@@ -1,9 +1,9 @@
 {
-    "version":  "5.1.8",
-    "script_version":  "5.1.8",
-    "exe_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.1.8/StakeDiceOverlay.exe",
-    "download_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.1.8/StakeDiceOverlay.exe",
+    "version":  "5.1.9",
+    "script_version":  "5.1.9",
+    "exe_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.1.9/StakeDiceOverlay.exe",
+    "download_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.1.9/StakeDiceOverlay.exe",
     "script_url":  "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-    "sha256":  "80eb84110ad62c5d50e28c98e20ef903966bde169d95a8279b12e6d68f32a9d4",
-    "notes":  "v5.1.8: Series+Guard 50-round warmup, Cold@/MaxR, parallel Warmup/Gate with FIFO eligible queue (cold-\u003ehot joins tail, Wait-B OFF fires directly, next step preserved), Tracker turn-order sorting, and AutoSw goal progress preservation."
+    "sha256":  "35b34bd518b626d5343ea24c11d57cf5339adc38c3db07ebaa1e0f7e9e067a98",
+    "notes":  "v5.1.9: Fixed Series Tier-2 fail skipping WAIT-D (and wrong Step 2 label), made Host STOP ALL latch reliably across all tabs/polls, added Worker-safe HTTP timeouts, and fixed Stop Loss fallback + leg drawdown."
 }
