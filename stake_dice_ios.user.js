@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      5.2.2
-// @description  Header tabs + Chrome multi-tab room/device isolation (INR+USDT), Series (1-Loss Rotate), AutoSw, All-Bets streaks, and online-only Tracker.
+// @version      5.2.3
+// @description  Overlay Split View, responsive horizontal 3-col HUD, pauseable Universal Timer + Profit Rate, live-only device name dedup, and short Host Code sync.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
 // @run-at       document-idle
@@ -24,7 +24,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '5.2.2';
+  const APP_VERSION = '5.2.3';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -1279,7 +1279,14 @@
       <pre id="sd-prev" style="background:#090d16;border-radius:6px;padding:5px;margin:4px 0 0;font-size:10px;max-height:95px;overflow:auto;"></pre>
       </div>
       <div id="sd-inputs-view" style="display:none;">
-        <div style="color:#67e8f9;font-weight:700;margin-bottom:5px;">BET & PROGRESSION INPUTS</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;gap:4px;">
+          <span style="color:#67e8f9;font-weight:700;">BET & PROGRESSION INPUTS</span>
+          <div style="display:flex;gap:3px;align-items:center;">
+            <span style="color:#94a3b8;font-size:10px;">Code</span>
+            <input id="sd-preset-code" placeholder="1" title="Host Tab Code (e.g. 1, 2)" style="width:32px;background:#1e293b;color:#fbbf24;border:1px solid #334155;border-radius:4px;padding:2px 4px;text-align:center;font-weight:700;" />
+            <button id="sd-preset-load" type="button" style="background:#0284c7;color:#fff;border:0;border-radius:4px;padding:3px 6px;font-weight:700;cursor:pointer;">Sync</button>
+          </div>
+        </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;">
           <label>Base <input id="sd-base" value="${cfg.basePrice}" style="width:100%;background:#1e293b;color:#fff;border:0;padding:4px;border-radius:4px;"></label>
           <label id="sd-gmult-wrap" style="display:${isRouletteActive() ? 'none' : ''};">Game Mult <input id="sd-gmult" value="${cfg.gameMult}" style="width:100%;background:#1e293b;color:#67e8f9;border:0;padding:4px;border-radius:4px;"></label>
@@ -1343,12 +1350,29 @@
   let resetClickGen = 0;
   let syncSessionElapsed = 0;
   let syncSessionRxMs = 0;
+  let syncRunningDevices = 0;
   let pendingUpdateUrl = '';
   let lastAppliedStopReason = '';
 
   function cleanFloat(n) {
     const r = Math.round((Number(n) || 0) * 1e10) / 1e10;
     return Math.abs(r) <= 1e-10 ? 0 : r;
+  }
+
+  function formatProfitRate(profit, elapsedSec, dec = 2) {
+    const sec = Number(elapsedSec) || 0;
+    if (sec < 1) return '-';
+    const p = Number(profit) || 0;
+    const perMin = (p * 60) / sec;
+    const perHr = (p * 3600) / sec;
+    const fmtR = (v) => {
+      const av = Math.abs(v);
+      const d = (dec >= 3 && av < 1) ? Math.min(dec, 6) : (av >= 100 ? 0 : (av >= 10 ? 1 : Math.min(2, Math.max(1, dec))));
+      const rounded = Number(v.toFixed(d));
+      const sgn = rounded > 0 ? '+' : '';
+      return `${sgn}${rounded.toFixed(d)}`;
+    };
+    return `${fmtR(perMin)}/m (${fmtR(perHr)}/hr)`;
   }
 
   function heartbeatTabRegistry() {
@@ -1360,6 +1384,7 @@
       slot: currentTabSlot,
       room: rKey,
       dev: devLbl,
+      connected: Boolean(syncOnline && cfg.syncUrl),
       ts: Date.now(),
     };
     writeOpenTabsRegistry(reg);
@@ -1791,6 +1816,7 @@
     syncSessionRxMs = se > 0 ? Date.now() : 0;
     syncDevs = Number(snap.active_devices) || 0;
     const runDevs = Number(snap.running_devices) || 0;
+    syncRunningDevices = runDevs;
     const srvNow = Number(snap.server_now) || 0;
     const isFreshTs = (tsVal) => {
       const tv = Number(tsVal) || 0;
@@ -2882,13 +2908,21 @@
     const hqLen = useSync ? (Number(latestSnap.hold_queue_len) || 0) : 0;
     const hTot = useSync && hqLen > 0 ? esc(String(latestSnap.hold_total_rem || '0')) : '';
     const holdSumHtml = hqLen > 0 ? ` | <span style="color:#facc15;font-weight:700;">Hold: ${hTot} (${hqLen}h)</span>` : '';
-    const roomSec = (useSync && syncSessionElapsed > 0) ? (syncSessionElapsed + Math.max(0, (Date.now() - syncSessionRxMs) / 1000)) : 0;
+    const roomSec = useSync
+      ? ((syncSessionElapsed > 0)
+        ? (syncRunningDevices > 0 && syncSessionRxMs > 0
+          ? (syncSessionElapsed + Math.max(0, (Date.now() - syncSessionRxMs) / 1000))
+          : syncSessionElapsed)
+        : 0)
+      : currentActiveSec();
+    const rateStr = formatProfitRate(univP, roomSec, dec);
     const timeSumHtml = roomSec > 0 ? ` | <span style="color:#c084fc;font-weight:700;">Time: ${formatDuration(roomSec)}</span>` : '';
+    const rateSumHtml = ` | <span style="color:#38bdf8;font-weight:700;">Rate: ${esc(rateStr)}</span>`;
     const stopBannerHtml = (useSync && latestSnap.stop_reason)
       ? `<br><span style="color:#f87171;font-weight:700;">🛑 ${esc(String(latestSnap.stop_reason))}</span>`
       : '';
     $('sd-trk-summary').innerHTML =
-      `<span style="color:${prog >= 0 ? '#34d399' : '#f87171'};font-weight:700;">${useSync ? 'Univ' : 'Device'}: ${formatNum(univP, dec)}</span> | <span style="color:${univD > 0 ? '#fb923c' : '#94a3b8'};font-weight:700;">Def: ${formatNum(univD, dec)}</span>${holdSumHtml}${timeSumHtml} | Run: ${runCnt}/${rows.length}<br>` +
+      `<span style="color:${prog >= 0 ? '#34d399' : '#f87171'};font-weight:700;">${useSync ? 'Univ' : 'Device'}: ${formatNum(univP, dec)}</span> | <span style="color:${univD > 0 ? '#fb923c' : '#94a3b8'};font-weight:700;">Def: ${formatNum(univD, dec)}</span>${holdSumHtml}${timeSumHtml}${rateSumHtml} | Run: ${runCnt}/${rows.length}<br>` +
       `Goal: ${goal > 0 ? `${formatNum(prog, dec)} / ${cfg.profitGoal} (${pct.toFixed(1)}%)` : 'Off'} | Rem: ${goal > 0 ? formatNum(rem, dec) : '-'}${acctLine}${stopBannerHtml}`;
     const trkRank = (r) => {
       if (!r.online) return 11;
@@ -2986,6 +3020,43 @@
   $('sd-trk').onclick = () => {
     setActiveTab(trackerMode ? 'overlay' : 'tracker');
   };
+  if ($('sd-preset-load')) {
+    $('sd-preset-load').onclick = async () => {
+      const code = String($('sd-preset-code') ? $('sd-preset-code').value : '').trim();
+      if (!code) {
+        $('sd-status').textContent = 'Enter Host Code (e.g. 1 or 2)';
+        return;
+      }
+      $('sd-preset-load').textContent = '...';
+      try {
+        const bases = [];
+        if (cfg.syncUrl) bases.push(cfg.syncUrl);
+        [18765, 18767, 18769, 18771, 18773, 18775].forEach((p) => {
+          const u = `http://127.0.0.1:${p}`;
+          if (!bases.includes(u)) bases.push(u);
+        });
+        if (!bases.includes(DEFAULT_SYNC_URL)) bases.push(DEFAULT_SYNC_URL);
+        let hit = null;
+        for (const base of bases) {
+          const tOut = base.startsWith('https://') ? 4500 : (base.includes('127.0.0.1') ? 550 : 1800);
+          const res = await gmJson(`${cleanSyncBase(base)}/sync/preset?code=${encodeURIComponent(code)}`, 'GET', null, tOut);
+          if (res && res.ok && res.preset) {
+            hit = res;
+            break;
+          }
+        }
+        if (hit && hit.preset) {
+          applyHostConfig(hit.preset);
+          render();
+          $('sd-status').textContent = `Synced inputs from Code ${code}!`;
+        } else {
+          $('sd-status').textContent = `Code "${code}" not found on Host`;
+        }
+      } finally {
+        $('sd-preset-load').textContent = 'Sync';
+      }
+    };
+  }
   $('sd-trk-name').onclick = () => {
     const next = prompt('Tracker Device Name (blank = auto):', getDeviceDisplayName());
     if (next === null) return;
