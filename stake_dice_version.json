@@ -1,9 +1,9 @@
 {
-  "version": "5.2.3",
-  "script_version": "5.2.3",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.3/StakeDiceOverlay.exe",
-  "download_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.3/StakeDiceOverlay.exe",
+  "version": "5.2.4",
+  "script_version": "5.2.4",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.4/StakeDiceOverlay.exe",
+  "download_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.4/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "46ddd691b67e2ce3100652818d6a12604f80ddd31920a2f7521a3cabe90fdd8c",
-  "notes": "v5.2.3: Overlay Split View, 3-col responsive Horizontal HUD, pauseable Universal Timer + Profit Rate, short Host Code sync, & live-only device name dedup."
+  "sha256": "59931604dc9cbdc2d51b6b994234a61c7da7ed24f887a8d3b9a5d5a58614e3ed",
+  "notes": "v5.2.4: Screenshot-visible default (SS/NoSS toggle), 980x485 aligned Horizontal Host UI with zero clipping, compact Split View fit, & AutoSw Host precedence."
 }
