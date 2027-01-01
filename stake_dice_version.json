@@ -1,8 +1,8 @@
 ﻿{
-  "version": "5.2.7",
-  "script_version": "5.2.7",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.7/StakeDiceOverlay.exe",
+  "version": "5.2.8",
+  "script_version": "5.2.8",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.8/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "02361f15d175c4aa5896166c9737f59120c1b158b3d89ff981592887ca5d7504",
-  "notes": "v5.2.7: Consistent 3-column Horizontal layout across 740x400..1440x820+ (no tall stretched buttons/inputs, expanded Step Progression Preview, zero clipping)."
+  "sha256": "b87a5d45160fd7182245c63818c41d72eef2e6f23109b063c93028d2a75abf95",
+  "notes": "v5.2.8: Replaced F9 hide/unhide hotkey with Middle Mouse Button (VK_MBUTTON)."
 }
