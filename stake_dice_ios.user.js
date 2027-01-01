@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      5.2.0
+// @version      5.2.1
 // @description  Header tabs (Overlay/Inputs/Tracker) without Collapse/Expand bloat, Series (1-Loss Rotate), AutoSw, All-Bets streaks, persistent profile identity, and online-only Tracker.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
@@ -24,7 +24,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '5.2.0';
+  const APP_VERSION = '5.2.1';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -199,6 +199,7 @@
     reloadAtStep: 10,
     reloadWaitSec: 10,
     maxRunMinutes: '0',
+    deficitIgnore: '0',
     disableLoopOnReload: false,
     interval: 2.0,
     deepShiftStep: 0,
@@ -464,6 +465,7 @@
       interval: RESET_DEFAULTS.interval,
       profitGoal: '0.00500000',
       stopLoss: '0',
+      deficitIgnore: RESET_DEFAULTS.deficitIgnore,
       precision: 'auto',
       strategy: 'multiplier',
       gameMode: isRoulettePage() ? 'roulette' : 'dice',
@@ -1189,6 +1191,7 @@
           <label>Time(m) <input id="sd-time" value="${cfg.maxRunMinutes ?? '0'}" style="width:100%;background:#1e293b;color:#38bdf8;border:0;padding:4px;border-radius:4px;"></label>
           <label title="Auto-Switch temporary Base when Tier 2 fails">Sw Base <input id="sd-swbase" value="${cfg.autoSwitchBase ?? '10'}" style="width:100%;background:#1e293b;color:#c4b5fd;border:0;padding:4px;border-radius:4px;"></label>
           <label title="Auto-Switch temporary Max Steps when Tier 2 fails">Sw Steps <input id="sd-swsteps" value="${cfg.autoSwitchSteps ?? '2'}" style="width:100%;background:#1e293b;color:#c4b5fd;border:0;padding:4px;border-radius:4px;"></label>
+          <label title="Ignore residual Deficit <= this value on win/tier end (0 = Off)" style="grid-column:span 2;color:#fb923c;">Ign Def &lt;= <input id="sd-defign" value="${cfg.deficitIgnore ?? '0'}" style="width:100%;background:#1e293b;color:#fb923c;border:0;padding:4px;border-radius:4px;"></label>
         </div>
       </div>
       <div id="sd-trk-view" style="display:none;">
@@ -1237,6 +1240,7 @@
   let syncSessionElapsed = 0;
   let syncSessionRxMs = 0;
   let pendingUpdateUrl = '';
+  let lastAppliedStopReason = '';
 
   function cleanFloat(n) {
     const r = Math.round((Number(n) || 0) * 1e10) / 1e10;
@@ -1595,6 +1599,7 @@
     if (hc.interval !== undefined) { cfg.interval = Math.max(0.4, parseFloat(hc.interval) || 2.0); $('sd-int').value = String(cfg.interval); }
     if (hc.profit_goal !== undefined) { cfg.profitGoal = String(hc.profit_goal); $('sd-goal').value = cfg.profitGoal; }
     if (hc.stop_loss !== undefined) { cfg.stopLoss = String(hc.stop_loss); $('sd-sl').value = cfg.stopLoss; }
+    if (hc.deficit_ignore !== undefined) { cfg.deficitIgnore = String(hc.deficit_ignore ?? '0'); if ($('sd-defign')) $('sd-defign').value = cfg.deficitIgnore; }
     if (hc.precision_mode !== undefined) { cfg.precision = String(hc.precision_mode); }
     if (hc.strategy !== undefined) {
       cfg.strategy = String(hc.strategy);
@@ -1644,6 +1649,11 @@
       const tv = Number(tsVal) || 0;
       return srvNow > 0 && tv > 0 && (srvNow - tv) >= 0 && (srvNow - tv) <= 30.0;
     };
+    const prevClrAtTop = Number(sess.lastDeficitClearedSeq) || 0;
+    const hadActiveOrWaitAtTop = Boolean(
+      running || starting || sess.waitingDeficitResume || sess.waitingHoldResume ||
+      sess.waitingGateResume || sess.waitingTurnResume || sess.recArmed || sess.rScoutActive
+    );
     if (snap.deficit_cleared_seq !== undefined) {
       sess.lastDeficitClearedSeq = Number(snap.deficit_cleared_seq) || 0;
     }
@@ -1801,7 +1811,8 @@
       if (snap.goal_baseline !== undefined) sess.goalBaseline = parseFloat(snap.goal_baseline) || 0;
       if (snap.goal_completed !== undefined) sess.goalCompleted = Boolean(snap.goal_completed);
       if (snap.last_goal_str !== undefined) sess.lastGoalStr = String(snap.last_goal_str || '');
-      if (sess.tier >= 2 && sess.recoveryDeficit <= 0) {
+      const defClrBump = snap.deficit_cleared_seq !== undefined && Number(snap.deficit_cleared_seq) > prevClrAtTop && sess.recoveryDeficit <= 0;
+      if ((sess.tier >= 2 && sess.recoveryDeficit <= 0) || defClrBump) {
         sess.tier = 1;
         sess.currentStep = minStep;
         armScout(0);
@@ -1812,8 +1823,8 @@
         armLowLossEntry();
         ensureWaitBTriggerGate();
       } else if (sess.recoveryDeficit > 0) {
-        const snapT = Math.max(2, parseInt(snap.tier || '2', 10) || 2);
-        enterTier2FromDeficit(snapT);
+        const snapT = snap.tier === undefined ? 2 : Math.max(1, parseInt(snap.tier || '1', 10) || 1);
+        if (snapT >= 2) enterTier2FromDeficit(snapT);
       }
       if (!sess.waitingHoldResume && !running) {
         sess.holdCoverSeq = Math.max(Number(sess.holdCoverSeq) || 0, Number(snap.hold_cover_seq) || 0);
@@ -1991,11 +2002,10 @@
       }
     }
     const liveDefNow = parseFloat(snap.universal_deficit) || 0;
-    if (snap.stop_reason) {
-      const hadActiveOrWait = Boolean(
-        running || sess.waitingDeficitResume || sess.waitingHoldResume ||
-        sess.waitingGateResume || sess.waitingTurnResume || sess.recArmed || sess.rScoutActive
-      );
+    const stopTxtNow = String(snap.stop_reason || '');
+    if (!stopTxtNow) lastAppliedStopReason = '';
+    if (stopTxtNow) {
+      const shouldShowStop = Boolean(hadActiveOrWaitAtTop || stopTxtNow !== lastAppliedStopReason);
       running = false;
       sess.waitingDeficitResume = false;
       sess.waitingHoldResume = false;
@@ -2005,15 +2015,16 @@
       sess.reloadWatchdogActive = false;
       sess.autoResumeAfterReload = false;
       sess.rScoutActive = false;
-      if (hadActiveOrWait) {
+      if (shouldShowStop) {
+        lastAppliedStopReason = stopTxtNow;
         refreshStartBtn();
         saveState();
-        $('sd-status').textContent = String(snap.stop_reason);
+        $('sd-status').textContent = stopTxtNow;
       }
     } else if (running && cfg.isRecovery && liveDefNow <= 0) {
       enterRecWaitStandby('Universal Deficit = 0! Back to REC-WAIT standby');
       return true;
-    } else if (!running && !starting && cfg.isRecovery && sess.recArmed && !sess.waitingDeficitResume && !sess.waitingHoldResume && !sess.autoResumeAfterReload && !reloadWaitActive && !snap.stop_reason && liveDefNow > 0) {
+    } else if (!running && !starting && cfg.isRecovery && sess.recArmed && !sess.waitingDeficitResume && !sess.waitingHoldResume && !sess.autoResumeAfterReload && !reloadWaitActive && !snap.stop_reason && liveDefNow > 0 && (Number(snap.tier) || 1) >= 2) {
       const maxT = Math.max(1, parseInt(cfg.maxTiers || '2', 10) || 2);
       const snapTR = Math.min(maxT, Math.max(2, parseInt(snap.tier || '2', 10) || 2));
       const recTier = (isEffectiveTiered(cfg) && maxT >= 2) ? snapTR : 1;
@@ -2726,9 +2737,12 @@
     const holdSumHtml = hqLen > 0 ? ` | <span style="color:#facc15;font-weight:700;">Hold: ${hTot} (${hqLen}h)</span>` : '';
     const roomSec = (useSync && syncSessionElapsed > 0) ? (syncSessionElapsed + Math.max(0, (Date.now() - syncSessionRxMs) / 1000)) : 0;
     const timeSumHtml = roomSec > 0 ? ` | <span style="color:#c084fc;font-weight:700;">Time: ${formatDuration(roomSec)}</span>` : '';
+    const stopBannerHtml = (useSync && latestSnap.stop_reason)
+      ? `<br><span style="color:#f87171;font-weight:700;">🛑 ${esc(String(latestSnap.stop_reason))}</span>`
+      : '';
     $('sd-trk-summary').innerHTML =
       `<span style="color:${prog >= 0 ? '#34d399' : '#f87171'};font-weight:700;">${useSync ? 'Univ' : 'Device'}: ${formatNum(univP, dec)}</span> | <span style="color:${univD > 0 ? '#fb923c' : '#94a3b8'};font-weight:700;">Def: ${formatNum(univD, dec)}</span>${holdSumHtml}${timeSumHtml} | Run: ${runCnt}/${rows.length}<br>` +
-      `Goal: ${goal > 0 ? `${formatNum(prog, dec)} / ${cfg.profitGoal} (${pct.toFixed(1)}%)` : 'Off'} | Rem: ${goal > 0 ? formatNum(rem, dec) : '-'}${acctLine}`;
+      `Goal: ${goal > 0 ? `${formatNum(prog, dec)} / ${cfg.profitGoal} (${pct.toFixed(1)}%)` : 'Off'} | Rem: ${goal > 0 ? formatNum(rem, dec) : '-'}${acctLine}${stopBannerHtml}`;
     const trkRank = (r) => {
       if (!r.online) return 11;
       const sPos = (r.series_pos !== undefined && r.series_pos !== null) ? Number(r.series_pos) : -1;
@@ -2888,6 +2902,7 @@
     cfg.interval = Math.max(0.4, parseFloat($('sd-int').value || '2.0') || 2.0);
     cfg.profitGoal = $('sd-goal').value.trim() || '0';
     cfg.stopLoss = $('sd-sl').value.trim() || '0';
+    cfg.deficitIgnore = String(($('sd-defign') ? $('sd-defign').value : cfg.deficitIgnore) ?? '0').trim() || '0';
     const prevStrat = cfg.strategy;
     const prevGame = cfg.gameMode;
     cfg.strategy = $('sd-strat').value;
@@ -3353,6 +3368,7 @@
     }
     reloadTimerToken += 1;
     syncEpoch += 1;
+    lastAppliedStopReason = '';
     resetClickGen += 1;
     const myRstGen = resetClickGen;
     syncInputs();
@@ -3707,7 +3723,16 @@
             sess.sessionProfit -= totalStake;
             sess.localProfit = cleanFloat((Number(sess.localProfit) || 0) - totalStake);
             sess.localGoalProfit = cleanFloat((Number(sess.localGoalProfit) || 0) - totalStake);
-            if (sess.tier <= 1) {
+            if (sess.tier <= 1 && maxTiers <= 1) {
+              sess.tierLossAccum = 0;
+              sess.recoveryDeficit = cleanFloat(sess.recoveryDeficit + totalStake);
+              deficitDelta = cleanFloat(totalStake);
+              if (played >= effectiveMaxSteps(cfg, sess.tier)) {
+                tier1FailLoss = totalStake;
+                sess.currentStep = 1;
+                hitMaxTierStop = true;
+              } else sess.currentStep = played + 1;
+            } else if (sess.tier <= 1) {
               sess.tierLossAccum = cleanFloat(sess.tierLossAccum + totalStake);
               if (played >= effectiveMaxSteps(cfg, sess.tier)) {
                 tier1FailLoss = sess.tierLossAccum;
@@ -3741,6 +3766,32 @@
         }
       }
 
+      const slSoloPreR = parseFloat(cfg.stopLoss) || 0;
+      const effT1AccPreR = (sess.tier | 0) <= 1 ? (Number(sess.tierLossAccum) || 0) : 0;
+      if (!isScout && !cfg.syncUrl && slSoloPreR > 0 && (sess.recoveryDeficit >= slSoloPreR || (sess.recoveryDeficit + effT1AccPreR) >= slSoloPreR || -sess.sessionProfit >= slSoloPreR)) {
+        commitActiveElapsed(true);
+        running = false;
+        sess.waitingDeficitResume = false;
+        sess.reloadWatchdogActive = false;
+        sess.autoResumeAfterReload = false;
+        $('sd-status').textContent = `STOP LOSS REACHED! (Def: ${formatNum(sess.recoveryDeficit, dec)})`;
+        roundInFlight = false;
+        saveState();
+        render();
+        if (trackerMode) renderTracker();
+        break;
+      }
+      if (!cfg.syncUrl) {
+        const defIgnR = parseFloat(cfg.deficitIgnore) || 0;
+        if (defIgnR > 0 && sess.recoveryDeficit > 0 && sess.recoveryDeficit <= defIgnR && (evWon || hitMaxTierStop || (sess.tier | 0) >= 2)) {
+          sess.recoveryDeficit = 0;
+          sess.tier = 1;
+          sess.tierLossAccum = 0;
+          sess.currentStep = 1;
+          sess.waitingForB = false;
+          hitMaxTierStop = false;
+        }
+      }
       if (hitMaxTierStop) {
         commitActiveElapsed(true);
         running = false;
@@ -3763,6 +3814,7 @@
           strategy: 'tiered_recovery',
           deficit_delta: String(deficitDelta),
           tier1_fail_loss: String(tier1FailLoss),
+          tier_loss_accum: String(sess.tierLossAccum || 0),
           hit_max_tier: hitMaxTierStop,
           balance: bEv.live,
           start_balance: bEv.start,
@@ -3787,6 +3839,7 @@
           all_cur_win: Number(sess.allCurWinStreak) || 0,
           profit_goal: cfg.profitGoal || '0',
           stop_loss: cfg.stopLoss || '0',
+          deficit_ignore: cfg.deficitIgnore || '0',
           timer_limit: timerLimitSec(),
           timer_elapsed: timerLimitSec() > 0 ? Math.min(timerLimitSec(), timerElapsedSec(currentActiveSec(), running ? null : cfg.maxRunMinutes)) : 0,
           decimals: dec,
@@ -3844,11 +3897,11 @@
           sess.reloadWatchdogActive = false;
           running = false;
           $('sd-status').textContent = 'PROFIT GOAL REACHED!';
-        } else if (sl > 0 && -sess.sessionProfit >= sl) {
+        } else if (sl > 0 && (sess.recoveryDeficit >= sl || -sess.sessionProfit >= sl)) {
           sess.waitingDeficitResume = false;
           sess.reloadWatchdogActive = false;
           running = false;
-          $('sd-status').textContent = 'STOP LOSS REACHED!';
+          $('sd-status').textContent = `STOP LOSS REACHED! (Def: ${formatNum(sess.recoveryDeficit, dec)})`;
         }
       }
       roundInFlight = false;
@@ -4224,7 +4277,11 @@
           else if (cfg.strategy === 'dalembert') sess.currentStep = Math.max(1, played - 1);
           else if (cfg.strategy === 'paroli') sess.currentStep = played >= cfg.maxSteps ? 1 : played + 1;
           else sess.currentStep = 1;
-          if (!isTieredStrat(cfg.strategy) && cfg.isRecovery) deficitDelta = cleanFloat(-winProfit);
+          if (!isTieredStrat(cfg.strategy)) {
+            sess.recoveryDeficit = cleanFloat(Math.max(0, sess.recoveryDeficit - winProfit));
+            deficitDelta = cleanFloat(-winProfit);
+            sess.tierLossAccum = 0;
+          }
           armLowLossEntry();
           ensureWaitBTriggerGate();
         } else {
@@ -4245,12 +4302,26 @@
           } else {
             sess.holdStreakLoss = cleanFloat((Number(sess.holdStreakLoss) || 0) + stake);
           }
-          if (cfg.strategy === 'paroli') sess.currentStep = 1;
-          else if (isTieredStrat(cfg.strategy)) {
+          if (cfg.strategy === 'paroli') {
+            sess.currentStep = 1;
+            sess.recoveryDeficit = cleanFloat(sess.recoveryDeficit + stake);
+            deficitDelta = cleanFloat(stake);
+          } else if (isTieredStrat(cfg.strategy)) {
             const effMax = effectiveMaxSteps(cfg, sess.tier);
             const hasPeers = hasOtherOnlinePeers();
             let tierTransitioned = false;
-            if (sess.tier <= 1) {
+            if (maxTiers <= 1) {
+              sess.tierLossAccum = 0;
+              sess.recoveryDeficit = cleanFloat(sess.recoveryDeficit + stake);
+              deficitDelta = cleanFloat(stake);
+              if (played >= effMax) {
+                tier1FailLoss = stake;
+                hitMaxTierStop = true;
+                sess.holdStreakLoss = 0;
+                sess.holdUnlockedStep = 0;
+                sess.currentStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, 1, cfg.enableTier2StepZero);
+              } else sess.currentStep = played + 1;
+            } else if (sess.tier <= 1) {
               sess.tierLossAccum = cleanFloat(sess.tierLossAccum + stake);
               if (!hasPeers && sess.recoveryDeficit > 0) {
                 sess.recoveryDeficit = cleanFloat(sess.recoveryDeficit + stake);
@@ -4371,7 +4442,10 @@
                 armScout(0);
               }
             }
-            if (cfg.isRecovery) deficitDelta = cleanFloat(stake);
+            if (cfg.strategy !== 'paroli') {
+              sess.recoveryDeficit = cleanFloat(sess.recoveryDeficit + stake);
+              deficitDelta = cleanFloat(stake);
+            }
           }
           if (!hitMaxTierStop && !enterHoldStop && sess.winBrakeActive && !sess.waitingForB) {
             armScout(2);
@@ -4383,6 +4457,36 @@
         advanceSideOnRound(false);
       }
 
+      const slSoloPre = parseFloat(cfg.stopLoss) || 0;
+      const effT1AccPre = (sess.tier | 0) <= 1 ? (Number(sess.tierLossAccum) || 0) : 0;
+      if (!isScoutRound && !cfg.syncUrl && slSoloPre > 0 && (sess.recoveryDeficit >= slSoloPre || (sess.recoveryDeficit + effT1AccPre) >= slSoloPre || -sess.sessionProfit >= slSoloPre)) {
+        commitActiveElapsed(true);
+        running = false;
+        sess.waitingDeficitResume = false;
+        sess.reloadWatchdogActive = false;
+        sess.autoResumeAfterReload = false;
+        $('sd-status').textContent = `STOP LOSS REACHED! (Def: ${formatNum(sess.recoveryDeficit, dec)})`;
+        roundInFlight = false;
+        saveState();
+        render();
+        if (trackerMode) renderTracker();
+        break;
+      }
+      if (!cfg.syncUrl) {
+        const defIgnSolo = parseFloat(cfg.deficitIgnore) || 0;
+        if (defIgnSolo > 0 && sess.recoveryDeficit > 0 && sess.recoveryDeficit <= defIgnSolo && (after.isWin || hitMaxTierStop || (sess.tier | 0) >= 2)) {
+          sess.recoveryDeficit = 0;
+          sess.tier = 1;
+          sess.tierLossAccum = 0;
+          sess.holdStreakLoss = 0;
+          sess.holdUnlockedStep = 0;
+          sess.currentStep = initialStepForStrategy(cfg.strategy, cfg.gameMode, cfg.enableStepZero, 1, cfg.enableTier2StepZero);
+          armScout(0);
+          armLowLossEntry();
+          ensureWaitBTriggerGate();
+          hitMaxTierStop = false;
+        }
+      }
       if (hitMaxTierStop) {
         commitActiveElapsed(true);
         running = false;
@@ -4466,6 +4570,7 @@
           max_steps: cfg.maxSteps,
           profit_goal: cfg.profitGoal || '0',
           stop_loss: cfg.stopLoss || '0',
+          deficit_ignore: cfg.deficitIgnore || '0',
           timer_limit: timerLimitSec(),
           timer_elapsed: timerLimitSec() > 0 ? Math.min(timerLimitSec(), timerElapsedSec(currentActiveSec(), running ? null : cfg.maxRunMinutes)) : 0,
           decimals: dec,
@@ -4669,11 +4774,11 @@
           sess.reloadWatchdogActive = false;
           running = false;
           $('sd-status').textContent = 'PROFIT GOAL REACHED!';
-        } else if (sl > 0 && -sess.sessionProfit >= sl) {
+        } else if (sl > 0 && (sess.recoveryDeficit >= sl || -sess.sessionProfit >= sl)) {
           sess.waitingDeficitResume = false;
           sess.reloadWatchdogActive = false;
           running = false;
-          $('sd-status').textContent = 'STOP LOSS REACHED!';
+          $('sd-status').textContent = `STOP LOSS REACHED! (Def: ${formatNum(sess.recoveryDeficit, dec)})`;
         }
       }
       roundInFlight = false;
@@ -4723,6 +4828,7 @@
     }
     starting = true;
     reloadTimerToken += 1;
+    lastAppliedStopReason = '';
     $('sd-start').textContent = '⏹ STOP';
     $('sd-start').style.background = '#dc2626';
     $('sd-status').textContent = 'Starting...';

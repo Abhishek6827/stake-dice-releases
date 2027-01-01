@@ -1,9 +1,9 @@
 {
-    "version":  "5.2.0",
-    "script_version":  "5.2.0",
-    "exe_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.0/StakeDiceOverlay.exe",
-    "download_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.0/StakeDiceOverlay.exe",
+    "version":  "5.2.1",
+    "script_version":  "5.2.1",
+    "exe_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.1/StakeDiceOverlay.exe",
+    "download_url":  "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.1/StakeDiceOverlay.exe",
     "script_url":  "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-    "sha256":  "c8f2761006108b140da38064a2d61bcc375120f021c7c8800e36a4a1be7724b1",
-    "notes":  "v5.2.0: Action ID idempotency + HTTP retries, stale pre-reset guard, direct Host fast-path, async confirmed Reset/Reload, \u0026 fresh-window catchup on slow devices."
+    "sha256":  "8be3ae6fe21dc7df5f2cb1e252edb9fc107fff9c2be5ab6b55173af86767052c",
+    "notes":  "v5.2.1: Tier-1/1-tier Deficit tracking, highest-priority Deficit StopLoss (beats AutoSw/WAIT-D), fixed frozen WAIT-D/WAIT-T status on StopLoss, \u0026 added IgnDef (Deficit Ignore \u003c= X) input."
 }
