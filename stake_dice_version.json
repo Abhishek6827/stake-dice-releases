@@ -1,8 +1,8 @@
 {
-  "version": "5.2.17",
+  "version": "5.2.18",
   "min_supported": "5.0.0",
-  "download_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.17/StakeDiceOverlay.exe",
+  "download_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.18/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "114E701E4C3B31F247F070E9FDC79F38FAD1D13B25EC1AF55CC26928FF762184",
-  "notes": "v5.2.17: Self-heal multi_series sr=False all-WAIT-T deadlock (T1/T4), plus smart NoRoll live-balance check, exponential backoff, and clean reload recovery instead of false STOP:NoRl"
+  "sha256": "4C8C7D84892AAE15C7A27BDDD3358B0746C980C4F6F8820A5488698D26DF8D6E",
+  "notes": "v5.2.18: In-place Cold@/MaxRnd reset (no page reload), localStorage single-use reload token (zero window.name dependency), READY/STOP:<reason> Tracker tags, and anti-jitter maximize UI scaling"
 }

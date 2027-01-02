@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      5.2.17
+// @version      5.2.18
 // @description  Overlay Split View, responsive horizontal 3-col HUD, pauseable Universal Timer + Profit Rate, live-only device name dedup, and short Host Code sync.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
@@ -24,7 +24,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '5.2.17';
+  const APP_VERSION = '5.2.18';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -721,14 +721,28 @@
     saved.sess || {}
   );
   // Never auto-start betting or restore armed waits on duplicated tabs or manual page loads;
-  // allow single-use same-tab resume ONLY for intentional Cold@/MaxRnd/Step reloads.
-  const cycleTokenName = `sd_cycle_resume:${deviceId}`;
-  const isIntentionalCycleReload = (() => {
+  // allow single-use same-tab resume ONLY via short-lived localStorage token when previous tab token is not live.
+  const reloadTokenKey = `sd_reload_resume_v1:${deviceId}`;
+  function armSameTabReloadResume() {
     try {
-      if (window.name === cycleTokenName) {
-        window.name = '';
-        return true;
-      }
+      localStorage.setItem(reloadTokenKey, JSON.stringify({
+        ts: Date.now(),
+        prevTok: runtimeTabToken,
+        slot: currentTabSlot,
+        room: normalizeRoomKey(cfg.syncRoom || currentTabRoom),
+      }));
+    } catch {}
+  }
+  const isIntentionalSameTabReload = (() => {
+    try {
+      const rawTok = localStorage.getItem(reloadTokenKey);
+      if (!rawTok) return false;
+      localStorage.removeItem(reloadTokenKey);
+      const rec = JSON.parse(rawTok);
+      if (!rec || (Date.now() - (Number(rec.ts) || 0)) > 20000) return false;
+      const reg = readOpenTabsRegistry();
+      if (rec.prevTok && reg[String(rec.prevTok)]) return false;
+      return true;
     } catch {}
     return false;
   })();
@@ -736,7 +750,7 @@
     lastConfigSeq: -1,
     lastPatternSeq: -1,
     lastCmdSeq: -1,
-    autoResumeAfterReload: isIntentionalCycleReload,
+    autoResumeAfterReload: isIntentionalSameTabReload,
     reloadWatchdogActive: false,
     waitingTurnResume: false,
     waitingHoldResume: false,
@@ -4753,7 +4767,7 @@
             commitActiveElapsed(true);
             sess.autoResumeAfterReload = true;
             saveState();
-            try { window.name = cycleTokenName; } catch {}
+            armSameTabReloadResume();
             $('sd-status').textContent = 'Stake stalled (no roll) — reloading tab cleanly...';
             location.reload();
             return;
@@ -5524,14 +5538,10 @@
 
       const cycReason = checkWaitBCycleReload();
       if (cycReason) {
-        commitActiveElapsed(true);
         resetSoloKeepDeficit();
-        sess.autoResumeAfterReload = true;
         saveState();
-        try { window.name = cycleTokenName; } catch {}
-        $('sd-status').textContent = cycReason;
-        location.reload();
-        return;
+        render();
+        $('sd-status').textContent = `${cycReason.replace(/\s*reloading\.{3}$/i, '')} in-place reset (no reload)!`;
       }
 
       if (!after.isWin && !isScoutRound && played > 0 && cfg.reloadAtStep > 0 && played === cfg.reloadAtStep) {
@@ -5539,7 +5549,7 @@
         sess.autoResumeAfterReload = !cfg.disableLoopOnReload;
         saveState();
         if (sess.autoResumeAfterReload) {
-          try { window.name = cycleTokenName; } catch {}
+          armSameTabReloadResume();
         }
         $('sd-status').textContent = `Step ${played} lost — reloading page...`;
         location.reload();
@@ -5973,8 +5983,8 @@
     }
   })();
 
-  // Never auto-start or auto-reload duplicated/manual tabs (explicit user, live Host START, or single-use intentional Cold@/MaxRnd/Step reload only)
-  if (sess.autoResumeAfterReload && isIntentionalCycleReload) {
+  // Never auto-start or auto-reload duplicated/manual tabs (explicit user, live Host START, or single-use same-tab reload token only)
+  if (sess.autoResumeAfterReload && isIntentionalSameTabReload) {
     sess.autoResumeAfterReload = false;
     saveState();
     setTimeout(() => {
