@@ -1,9 +1,8 @@
 {
-  "version": "5.2.12",
-  "script_version": "5.2.12",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.12/StakeDiceOverlay.exe",
-  "download_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.12/StakeDiceOverlay.exe",
+  "version": "5.2.13",
+  "min_supported": "5.0.0",
+  "download_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.13/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "39f4d5daf4578b7bbe74ee4953a3ca1443dd15868cbe387f57b08a4f9bcbc670",
-  "notes": "v5.2.12: 4-Host/20-device TCP backlog 64 + throttled sync save, URL-preserving reconnect, zero self-betting on open/duplicate/reload, & pause on Host disconnect."
+  "sha256": "97708FBC11ECBC7708CBE63CA7F0BB76F1ADACD5CA355581ABFFBCCAF33F0D87",
+  "notes": "v5.2.13: Tolerate transient POST /sync/event glitches, preserve same-tab Cold@/MaxRnd reload resume via single-use window.name, raise pill/DOM timeouts for 15-tab runs, speed up stale turn-seq fallback (900ms)"
 }

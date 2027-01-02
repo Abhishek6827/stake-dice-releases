@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      5.2.12
+// @version      5.2.13
 // @description  Overlay Split View, responsive horizontal 3-col HUD, pauseable Universal Timer + Profit Rate, live-only device name dedup, and short Host Code sync.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
@@ -24,7 +24,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '5.2.12';
+  const APP_VERSION = '5.2.13';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -720,12 +720,23 @@
     },
     saved.sess || {}
   );
-  // Never auto-start betting or restore armed waits on page load, reload, or duplicate tab
+  // Never auto-start betting or restore armed waits on duplicated tabs or manual page loads;
+  // allow single-use same-tab resume ONLY for intentional Cold@/MaxRnd/Step reloads.
+  const cycleTokenName = `sd_cycle_resume:${deviceId}`;
+  const isIntentionalCycleReload = (() => {
+    try {
+      if (window.name === cycleTokenName) {
+        window.name = '';
+        return true;
+      }
+    } catch {}
+    return false;
+  })();
   Object.assign(sess, {
     lastConfigSeq: -1,
     lastPatternSeq: -1,
     lastCmdSeq: -1,
-    autoResumeAfterReload: false,
+    autoResumeAfterReload: isIntentionalCycleReload,
     reloadWatchdogActive: false,
     waitingTurnResume: false,
     waitingHoldResume: false,
@@ -2091,7 +2102,7 @@
           } else if (turnDev === deviceId) {
             if (!turnMatchSinceMs) turnMatchSinceMs = Date.now();
             const seqAdvanced = turnSeq > (Number(sess.seriesTurnSeq) || 0);
-            const persistentOwnTurn = Boolean(snap.series_running) && !starting && !roundInFlight && (Date.now() - turnMatchSinceMs) >= 1800;
+            const persistentOwnTurn = Boolean(snap.series_running) && !starting && !roundInFlight && (Date.now() - turnMatchSinceMs) >= 900;
             if (seqAdvanced || persistentOwnTurn) {
               sess.waitingTurnResume = false;
               turnMatchSinceMs = 0;
@@ -4556,15 +4567,15 @@
       const btn = findBetButton();
       if (!input || !btn || btn.disabled) {
         noRollCount += 1;
-        if (noRollCount >= 3) {
+        cachedBetInput = null;
+        cachedBetBtn = null;
+        if (noRollCount >= 5) {
           running = false;
-          sess.reloadWatchdogActive = !cfg.disableLoopOnReload && !sess.waitingDeficitResume;
-          $('sd-status').textContent = sess.reloadWatchdogActive
-            ? 'Bet disabled — Watchdog rechecking every 75s...'
-            : 'Stopped: Bet disabled / Out of balance';
+          sess.reloadWatchdogActive = false;
+          $('sd-status').textContent = 'Stopped: Bet disabled / Out of balance';
           break;
         }
-        $('sd-status').textContent = `Waiting Bet button (${noRollCount}/3)...`;
+        $('sd-status').textContent = `Waiting Bet button (${noRollCount}/5)...`;
         await bgSleep(700);
         continue;
       }
@@ -4677,9 +4688,9 @@
       btn.click();
 
       let after = null;
-      const deadline = Date.now() + 4500;
+      const deadline = Date.now() + 8000;
       while (running && Date.now() < deadline) {
-        await bgSleep(80);
+        await bgSleep(100);
         const cur = getLatestPillInfo();
         if (cur && (!before || cur.sig !== before.sig)) {
           after = cur;
@@ -4690,16 +4701,16 @@
       if (!after) {
         roundInFlight = false;
         noRollCount += 1;
-        if (noRollCount >= 3) {
+        cachedBetInput = null;
+        cachedBetBtn = null;
+        if (noRollCount >= 5) {
           running = false;
-          sess.reloadWatchdogActive = !cfg.disableLoopOnReload && !sess.waitingDeficitResume;
-          $('sd-status').textContent = sess.reloadWatchdogActive
-            ? 'No roll / Stalled — Watchdog rechecking every 75s...'
-            : 'Stopped: Out of balance / No roll';
+          sess.reloadWatchdogActive = false;
+          $('sd-status').textContent = 'Stopped: Out of balance / No roll';
           break;
         }
-        $('sd-status').textContent = `No roll detected (${noRollCount}/3) — retrying`;
-        await bgSleep(1000);
+        $('sd-status').textContent = `No roll detected (${noRollCount}/5) — retrying`;
+        await bgSleep(1200);
         continue;
       }
 
@@ -5218,6 +5229,7 @@
           const critEv = Boolean(hitMaxTierStop || enterHoldStop || rotateTurnStop || becameEligibleSeries || cfg.strategy === 'multi_series');
           const snap = await gmJsonRetry(`${cfg.syncUrl}/sync/event`, 'POST', evPayload, 4000, critEv ? 3 : 2);
           if (snap && snap.ok) {
+            syncErrStreak = 0;
             eventClrSeq = Number(snap.deficit_cleared_seq) || 0;
             eventStopReason = String(snap.stop_reason || '');
             const uDefEv = parseFloat(snap.universal_deficit) || 0;
@@ -5329,11 +5341,19 @@
               break;
             }
           } else {
-            running = false;
-            sess.waitingDeficitResume = false;
-            sess.waitingHoldResume = false;
-            sess.waitingTurnResume = false;
-            $('sd-status').textContent = 'STOPPED: Host disconnected — paused safely';
+            syncErrStreak += 1;
+            if (hitMaxTierStop) {
+              sess.waitingDeficitResume = false;
+              running = false;
+              $('sd-status').textContent = `STOPPED: Max Tier ${sess.tier} (Sync offline — paused safely)`;
+            } else if (syncErrStreak >= 4) {
+              running = false;
+              sess.waitingHoldResume = false;
+              sess.waitingTurnResume = false;
+              $('sd-status').textContent = 'STOPPED: Host disconnected — paused safely';
+            } else {
+              $('sd-status').textContent = `Sync retry (${syncErrStreak}/4) — continuing...`;
+            }
           }
           syncHandledStop = applyUniversalSnapshot(snap, true);
         } else {
@@ -5439,6 +5459,7 @@
         resetSoloKeepDeficit();
         sess.autoResumeAfterReload = true;
         saveState();
+        try { window.name = cycleTokenName; } catch {}
         $('sd-status').textContent = cycReason;
         location.reload();
         return;
@@ -5448,6 +5469,9 @@
         commitActiveElapsed(true);
         sess.autoResumeAfterReload = !cfg.disableLoopOnReload;
         saveState();
+        if (sess.autoResumeAfterReload) {
+          try { window.name = cycleTokenName; } catch {}
+        }
         $('sd-status').textContent = `Step ${played} lost — reloading page...`;
         location.reload();
         return;
@@ -5827,7 +5851,16 @@
     }
   })();
 
-  // Never auto-start or auto-reload stopped/reloaded tabs via watchdog (explicit user or live Host START only)
+  // Never auto-start or auto-reload duplicated/manual tabs (explicit user, live Host START, or single-use intentional Cold@/MaxRnd/Step reload only)
+  if (sess.autoResumeAfterReload && isIntentionalCycleReload) {
+    sess.autoResumeAfterReload = false;
+    saveState();
+    setTimeout(() => {
+      if (!running && !sess.waitingTurnResume && !sess.waitingHoldResume && !sess.waitingGateResume && !sess.waitingDeficitResume) {
+        startLoop().catch(() => {});
+      }
+    }, 900);
+  }
   setTimeout(() => checkScriptUpdate(true), 1500);
   setActiveTab(activeTab);
   refreshStartBtn();
