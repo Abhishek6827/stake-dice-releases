@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      5.2.18
+// @version      5.2.19
 // @description  Overlay Split View, responsive horizontal 3-col HUD, pauseable Universal Timer + Profit Rate, live-only device name dedup, and short Host Code sync.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
@@ -24,7 +24,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '5.2.18';
+  const APP_VERSION = '5.2.19';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -4612,7 +4612,18 @@
         const sChk = parseFloat(getNextBetStr() || '') || 0;
         const lowBalNow = Number.isFinite(bChk) && sChk > 0 && (bChk + 1e-12) < sChk;
         if ((lowBalNow && noRollCount >= 3) || noRollCount >= 15) {
+          if (!lowBalNow && noRollCount >= 15 && !cfg.disableLoopOnReload) {
+            commitActiveElapsed(true);
+            sess.autoResumeAfterReload = true;
+            saveState();
+            armSameTabReloadResume();
+            $('sd-status').textContent = 'Stake Bet button disabled — reloading tab cleanly...';
+            location.reload();
+            return;
+          }
           running = false;
+          hostPausedResume = false;
+          hostPausedAt = 0;
           sess.reloadWatchdogActive = false;
           $('sd-status').textContent = lowBalNow ? 'Stopped: Out of balance' : 'Stopped: Bet disabled / No button';
           break;
