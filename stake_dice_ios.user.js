@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      5.2.10
+// @version      5.2.11
 // @description  Overlay Split View, responsive horizontal 3-col HUD, pauseable Universal Timer + Profit Rate, live-only device name dedup, and short Host Code sync.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
@@ -24,7 +24,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '5.2.10';
+  const APP_VERSION = '5.2.11';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -90,7 +90,7 @@
   const PROFILE_ID_KEY = 'stake_dice_shared_identity_v1';
   const OPEN_TABS_KEY = 'stake_dice_open_tabs_v1';
   const TAB_SLOT_SESSION_KEY = 'stake_dice_tab_slot_v1';
-  const TAB_HEARTBEAT_TTL_MS = 12000;
+  const TAB_HEARTBEAT_TTL_MS = 35000;
   const GAME_MODE_LABELS = {
     dice: 'Dice',
     roulette: 'Roulette (2-Doz)',
@@ -433,11 +433,13 @@
     const ssToken = ss && ss.token ? String(ss.token) : '';
     const activeSlots = new Set();
     const usedNames = new Set();
+    const usedDevIds = new Set();
     for (const [tok, rec] of Object.entries(reg)) {
       if (ssToken && tok === ssToken) continue;
       const sl = parseInt(rec.slot, 10) || 0;
       if (sl >= 1) activeSlots.add(sl);
       if (rec.dev) usedNames.add(String(rec.dev).trim());
+      if (rec.devId) usedDevIds.add(String(rec.devId).trim());
     }
     const ssSlot = ss ? (parseInt(ss.slot, 10) || 0) : 0;
     const wasSameTab = Boolean(ss && ssSlot >= 1 && !activeSlots.has(ssSlot));
@@ -447,7 +449,7 @@
       while (activeSlots.has(slot)) slot += 1;
     }
     const room = wasSameTab ? normalizeRoomKey(ss.room || 'default') : 'default';
-    return { slot, room, wasSameTab, ss: ss || {}, usedNames };
+    return { slot, room, wasSameTab, ss: ss || {}, usedNames, usedDevIds };
   }
 
   const initTabMeta = resolveInitialTabMeta();
@@ -624,6 +626,12 @@
       ? `mob-${Math.random().toString(36).slice(2, 10)}`
       : `tab${currentTabSlot}-${Math.random().toString(36).slice(2, 10)}`
   );
+  if (initTabMeta.usedDevIds && initTabMeta.usedDevIds.has(deviceId)) {
+    deviceId = `tab${currentTabSlot}-${Math.random().toString(36).slice(2, 10)}`;
+    if (!cfg.customDeviceName) {
+      cfg.deviceName = defaultDeviceNameForSlot(currentTabSlot, initTabMeta.usedNames);
+    }
+  }
   saveSharedIdentity(deviceId, cfg.deviceName, cfg.customDeviceName, cfg.syncRoom, currentTabSlot);
 
   const sess = Object.assign(
@@ -1381,13 +1389,50 @@
 
   function heartbeatTabRegistry() {
     const rKey = normalizeRoomKey(cfg.syncRoom || currentTabRoom);
-    const devLbl = String(cfg.deviceName || defaultDeviceNameForSlot(currentTabSlot)).trim();
-    const reg = readOpenTabsRegistry();
+    let reg = readOpenTabsRegistry();
+    const otherSlots = new Set();
+    const otherNames = new Set();
+    const otherDevIds = new Set();
+    let slotClash = false;
+    let idClash = false;
+    for (const [tok, rec] of Object.entries(reg)) {
+      if (tok === runtimeTabToken || !rec || typeof rec !== 'object') continue;
+      const oSlot = parseInt(rec.slot, 10) || 0;
+      if (oSlot >= 1) otherSlots.add(oSlot);
+      if (rec.dev) otherNames.add(String(rec.dev).trim());
+      if (rec.devId) otherDevIds.add(String(rec.devId).trim());
+      if (oSlot === currentTabSlot && tok < runtimeTabToken) slotClash = true;
+      if (rec.devId && String(rec.devId) === deviceId && tok < runtimeTabToken) idClash = true;
+    }
+    if (slotClash || idClash) {
+      if (slotClash) {
+        let nextSl = 1;
+        while (otherSlots.has(nextSl)) nextSl += 1;
+        currentTabSlot = nextSl;
+      }
+      if (idClash || otherDevIds.has(deviceId)) {
+        deviceId = `tab${currentTabSlot}-${Math.random().toString(36).slice(2, 10)}`;
+      }
+      if (!cfg.customDeviceName && (!cfg.deviceName || otherNames.has(String(cfg.deviceName).trim()))) {
+        cfg.deviceName = defaultDeviceNameForSlot(currentTabSlot, otherNames);
+      }
+      try {
+        localStorage.setItem(storageKeyForBucket(rKey, currentTabSlot), JSON.stringify({ cfg, sess, deviceId }));
+      } catch {}
+      saveSharedIdentity(deviceId, cfg.deviceName, cfg.customDeviceName, rKey, currentTabSlot);
+      if ($('sd-my-code') && !$('sd-my-code').dataset.userEdited) {
+        cfg.presetCode = String(currentTabSlot);
+        $('sd-my-code').value = cfg.presetCode;
+      }
+    }
+    const devLbl = String(cfg.deviceName || defaultDeviceNameForSlot(currentTabSlot, otherNames)).trim();
+    reg = readOpenTabsRegistry();
     reg[runtimeTabToken] = {
       token: runtimeTabToken,
       slot: currentTabSlot,
       room: rKey,
       dev: devLbl,
+      devId: deviceId,
       connected: Boolean(syncOnline && cfg.syncUrl),
       ts: Date.now(),
     };
@@ -1414,7 +1459,13 @@
   }
 
   heartbeatTabRegistry();
-  setInterval(heartbeatTabRegistry, 4000);
+  (async function tabHeartbeatLoop() {
+    await bgSleep(120);
+    while (true) {
+      heartbeatTabRegistry();
+      await bgSleep(4000);
+    }
+  })();
   window.addEventListener('beforeunload', releaseTabRegistry);
   window.addEventListener('pagehide', releaseTabRegistry);
 

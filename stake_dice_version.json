@@ -1,9 +1,9 @@
 {
-  "version": "5.2.10",
-  "script_version": "5.2.10",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.10/StakeDiceOverlay.exe",
-  "download_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.10/StakeDiceOverlay.exe",
+  "version": "5.2.11",
+  "script_version": "5.2.11",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.11/StakeDiceOverlay.exe",
+  "download_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.11/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "e50d342bde5ff2659369e2f11aecd89bd355c3eeea6d998fec2c8616cffbdb7f",
-  "notes": "v5.2.10: Fix slow-PC WAIT-T deadlock (12s wake grace without queue ejection, all-idle WAIT-T self-heal, & persistent own-turn wake fallback)."
+  "sha256": "61a887f5d9e811149d1909b06bcbd995060ef1ea9116c923485c178300a9d284",
+  "notes": "v5.2.11: Unthrottled Web Worker multi-tab registry heartbeat (35s TTL) & live deviceId collision prevention so 5+ tabs in 1 Chrome profile always show every peer."
 }
