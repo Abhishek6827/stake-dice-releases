@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      5.2.9
+// @version      5.2.10
 // @description  Overlay Split View, responsive horizontal 3-col HUD, pauseable Universal Timer + Profit Rate, live-only device name dedup, and short Host Code sync.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
@@ -24,7 +24,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '5.2.9';
+  const APP_VERSION = '5.2.10';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -1338,6 +1338,7 @@
   let roundInFlight = false;
   let manualBusy = false;
   let syncPollBusy = false;
+  let turnMatchSinceMs = 0;
   let trackerMode = Boolean(cfg.trackerMode);
   let latestSnap = null;
   let reloadTimerToken = 0;
@@ -2012,9 +2013,13 @@
       if (!sess.waitingGateResume && !running) {
         sess.gateWaitSeq = Math.max(Number(sess.gateWaitSeq) || 0, Number(snap.gate_wait_release_seq) || 0);
       }
+      if (!sess.waitingTurnResume || running) {
+        turnMatchSinceMs = 0;
+      }
       if (sess.waitingTurnResume && !running) {
         if (snap.stop_reason) {
           sess.waitingTurnResume = false;
+          turnMatchSinceMs = 0;
           saveState();
         } else {
           const turnDev = String(snap.series_turn_device_id || '');
@@ -2022,21 +2027,30 @@
           if (turnSeq < (Number(sess.seriesTurnSeq) || 0)) sess.seriesTurnSeq = 0;
           if (!snap.series_running && cfg.strategy !== 'multi_series') {
             sess.waitingTurnResume = false;
+            turnMatchSinceMs = 0;
             saveState();
-          } else if (turnDev === deviceId && turnSeq > (Number(sess.seriesTurnSeq) || 0)) {
-            sess.waitingTurnResume = false;
-            sess.seriesTurnSeq = turnSeq;
-            applySeriesTurnAssigned(
-            Number(snap.series_tier) || 1,
-            Number(snap.series_step),
-            String(snap.series_tier_loss_accum || '0'),
-            snap.series_ll_active,
-            Number(snap.series_ll_streak) || 0,
-            Number(snap.series_ll_consec_b) || 0
-          );
-            saveState();
-            triggerDeficitResume = true;
-            triggerResumeMsg = `YOUR TURN! Series T${sess.tier} S${sess.currentStep}...`;
+          } else if (turnDev === deviceId) {
+            if (!turnMatchSinceMs) turnMatchSinceMs = Date.now();
+            const seqAdvanced = turnSeq > (Number(sess.seriesTurnSeq) || 0);
+            const persistentOwnTurn = Boolean(snap.series_running) && !starting && !roundInFlight && (Date.now() - turnMatchSinceMs) >= 1800;
+            if (seqAdvanced || persistentOwnTurn) {
+              sess.waitingTurnResume = false;
+              turnMatchSinceMs = 0;
+              sess.seriesTurnSeq = turnSeq;
+              applySeriesTurnAssigned(
+                Number(snap.series_tier) || 1,
+                Number(snap.series_step),
+                String(snap.series_tier_loss_accum || '0'),
+                snap.series_ll_active,
+                Number(snap.series_ll_streak) || 0,
+                Number(snap.series_ll_consec_b) || 0
+              );
+              saveState();
+              triggerDeficitResume = true;
+              triggerResumeMsg = `YOUR TURN! Series T${sess.tier} S${sess.currentStep}...`;
+            }
+          } else {
+            turnMatchSinceMs = 0;
           }
         }
       } else if (

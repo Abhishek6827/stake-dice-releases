@@ -1,9 +1,9 @@
 {
-  "version": "5.2.9",
-  "script_version": "5.2.9",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.9/StakeDiceOverlay.exe",
-  "download_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.9/StakeDiceOverlay.exe",
+  "version": "5.2.10",
+  "script_version": "5.2.10",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.10/StakeDiceOverlay.exe",
+  "download_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.10/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "7247243cce81cad5d47706b18b37eca0cfd8b4e06b54ede37959bf43456bc696",
-  "notes": "v5.2.9: Series + Guard Min Run eligible (>70%) floor (holds <N eligible idle in WAIT-T with zero Low bets, never stalls >=N active devices for warm/gate peers)."
+  "sha256": "e50d342bde5ff2659369e2f11aecd89bd355c3eeea6d998fec2c8616cffbdb7f",
+  "notes": "v5.2.10: Fix slow-PC WAIT-T deadlock (12s wake grace without queue ejection, all-idle WAIT-T self-heal, & persistent own-turn wake fallback)."
 }
