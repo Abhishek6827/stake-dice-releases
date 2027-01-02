@@ -1,8 +1,8 @@
 {
-  "version": "5.2.13",
+  "version": "5.2.14",
   "min_supported": "5.0.0",
-  "download_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.13/StakeDiceOverlay.exe",
+  "download_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.14/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "97708FBC11ECBC7708CBE63CA7F0BB76F1ADACD5CA355581ABFFBCCAF33F0D87",
-  "notes": "v5.2.13: Tolerate transient POST /sync/event glitches, preserve same-tab Cold@/MaxRnd reload resume via single-use window.name, raise pill/DOM timeouts for 15-tab runs, speed up stale turn-seq fallback (900ms)"
+  "sha256": "2093401DEE19A1E9FF702A0E158EB29419F84FEC1F3FCF08476C241EB31E622E",
+  "notes": "v5.2.14: Immediate waitingTurnResume on rotateTurnStop, ensureHostAliveBeforeBet retry + reconnect, 15s NoBtn guard + pill rescan, STOP:<reason> diagnostics, and full zero-dead-space Split View with START/LIVE BAL, Profit, Deficit, Goal%, Acct, MaxL & odd-pane full-width span"
 }

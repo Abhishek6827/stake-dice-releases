@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      5.2.13
+// @version      5.2.14
 // @description  Overlay Split View, responsive horizontal 3-col HUD, pauseable Universal Timer + Profit Rate, live-only device name dedup, and short Host Code sync.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
@@ -24,7 +24,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '5.2.13';
+  const APP_VERSION = '5.2.14';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -2959,6 +2959,8 @@
     const tEl = tLim > 0 ? Math.min(tLim, timerElapsedSec(currentActiveSec(), running ? null : cfg.maxRunMinutes)) : 0;
     qs += `&timer_elapsed=${tEl.toFixed(1)}&timer_limit=${tLim.toFixed(1)}`;
     qs += `&reset_seq=${Math.max(0, Number(sess.syncResetSeq) || 0)}`;
+    const stMsg = $('sd-status') ? String($('sd-status').textContent || '').trim().slice(0, 48) : '';
+    if (stMsg) qs += `&dev_status=${encodeURIComponent(stMsg)}`;
     return `${String(baseUrl || '').replace(/\/+$/, '')}/sync/state?${qs}`;
   }
 
@@ -4469,6 +4471,7 @@
           decimals: dec,
           action_id: makeActionId(),
           client_reset_seq: Math.max(0, Number(sess.syncResetSeq) || 0),
+          dev_status: $('sd-status') ? String($('sd-status').textContent || '').trim().slice(0, 48) : '',
         };
         if (hitMaxTierStop || cfg.isRecovery || (sess.tier >= 2 && hasOtherOnlinePeers())) {
           const snap = await gmJsonRetry(`${cfg.syncUrl}/sync/event`, 'POST', evPayload, 4000, hitMaxTierStop ? 3 : 2);
@@ -4569,14 +4572,17 @@
         noRollCount += 1;
         cachedBetInput = null;
         cachedBetBtn = null;
-        if (noRollCount >= 5) {
+        const bChk = parseFloat(findLiveBalanceStr() || '');
+        const sChk = parseFloat(getNextBetStr() || '') || 0;
+        const lowBalNow = Number.isFinite(bChk) && sChk > 0 && (bChk + 1e-12) < sChk;
+        if ((lowBalNow && noRollCount >= 3) || noRollCount >= 15) {
           running = false;
           sess.reloadWatchdogActive = false;
-          $('sd-status').textContent = 'Stopped: Bet disabled / Out of balance';
+          $('sd-status').textContent = lowBalNow ? 'Stopped: Out of balance' : 'Stopped: Bet disabled / No button';
           break;
         }
-        $('sd-status').textContent = `Waiting Bet button (${noRollCount}/5)...`;
-        await bgSleep(700);
+        $('sd-status').textContent = `Waiting Bet button (${noRollCount}/15)...`;
+        await bgSleep(1000);
         continue;
       }
 
@@ -4703,6 +4709,8 @@
         noRollCount += 1;
         cachedBetInput = null;
         cachedBetBtn = null;
+        cachedPillsParent = null;
+        lastFallbackPillScan = 0;
         if (noRollCount >= 5) {
           running = false;
           sess.reloadWatchdogActive = false;
@@ -5154,6 +5162,7 @@
         } else {
           commitActiveElapsed(true);
           running = false;
+          sess.waitingTurnResume = Boolean(cfg.syncUrl && cfg.strategy === 'multi_series' && hasPeers);
           sess.reloadWatchdogActive = false;
           sess.autoResumeAfterReload = false;
           $('sd-status').textContent = `WAIT-T: 1 loss → rotate T${sess.tier} S${sess.currentStep}`;
@@ -5224,6 +5233,7 @@
           decimals: dec,
           action_id: makeActionId(),
           client_reset_seq: Math.max(0, Number(sess.syncResetSeq) || 0),
+          dev_status: $('sd-status') ? String($('sd-status').textContent || '').trim().slice(0, 48) : '',
         };
         if (hitMaxTierStop || enterHoldStop || rotateTurnStop || becameEligibleSeries || cfg.strategy === 'multi_series' || cfg.isRecovery || (sess.tier >= 2 && hasOtherOnlinePeers())) {
           const critEv = Boolean(hitMaxTierStop || enterHoldStop || rotateTurnStop || becameEligibleSeries || cfg.strategy === 'multi_series');
@@ -5352,6 +5362,9 @@
               sess.waitingTurnResume = false;
               $('sd-status').textContent = 'STOPPED: Host disconnected — paused safely';
             } else {
+              if (rotateTurnStop && cfg.syncUrl && cfg.strategy === 'multi_series' && !isWaitBTriggerWinGateBlocked() && !checkWaitBCycleReload()) {
+                sess.waitingTurnResume = true;
+              }
               $('sd-status').textContent = `Sync retry (${syncErrStreak}/4) — continuing...`;
             }
           }
@@ -5360,6 +5373,7 @@
           // Non-blocking in Tier 1 so Cloudflare/LAN latency never slows down bet cadence
           gmJson(`${cfg.syncUrl}/sync/event`, 'POST', evPayload, 2500).then((snap) => {
             if (snap && snap.ok) {
+              syncErrStreak = 0;
               applyUniversalSnapshot(snap, !roundInFlight);
               render();
             } else if (cfg.syncUrl) {
@@ -5644,6 +5658,7 @@
           decimals: dec,
           action_id: makeActionId(),
           client_reset_seq: Math.max(0, Number(sess.syncResetSeq) || 0),
+          dev_status: $('sd-status') ? String($('sd-status').textContent || '').trim().slice(0, 48) : '',
         };
         const snap = await gmJsonRetry(`${cfg.syncUrl}/sync/event`, 'POST', evMan, 4000, 2);
         applyUniversalSnapshot(snap, true);
@@ -5729,12 +5744,14 @@
   async function ensureHostAliveBeforeBet() {
     if (!cfg.syncUrl) return true;
     if (syncOnline && syncErrStreak < 4) return true;
-    const tPing = cfg.syncUrl.startsWith('https://') ? 3500 : 2000;
-    const ping = await gmJson(buildSyncStateUrl(cfg.syncUrl, running, sess.waitingDeficitResume, captureLocalBalances()), 'GET', null, tPing);
+    const tPing = cfg.syncUrl.startsWith('https://') ? 4000 : 2500;
+    const ping = await gmJsonRetry(buildSyncStateUrl(cfg.syncUrl, running, sess.waitingDeficitResume, captureLocalBalances()), 'GET', null, tPing, 3);
     if (ping && ping.ok) {
       applyUniversalSnapshot(ping, true);
       return Boolean(running);
     }
+    const okRe = await tryAutoReconnectSync();
+    if (okRe) return Boolean(running);
     running = false;
     syncOnline = false;
     sess.waitingTurnResume = false;
