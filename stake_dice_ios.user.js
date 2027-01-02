@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      5.2.15
+// @version      5.2.16
 // @description  Overlay Split View, responsive horizontal 3-col HUD, pauseable Universal Timer + Profit Rate, live-only device name dedup, and short Host Code sync.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
@@ -24,7 +24,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '5.2.15';
+  const APP_VERSION = '5.2.16';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -1377,6 +1377,9 @@
   let syncErrStreak = 0;
   let syncReconnecting = false;
   let syncEpoch = 0;
+  let lastHostOkAt = 0;
+  let hostPausedResume = false;
+  let hostPausedAt = 0;
   let resetClickGen = 0;
   let syncSessionElapsed = 0;
   let syncSessionRxMs = 0;
@@ -1864,18 +1867,34 @@
     saveState();
   }
 
+  function hasLiveHostProof() {
+    if (latestSnap && latestSnap.ok && (Date.now() - lastHostOkAt) <= 20000) {
+      const trk = Array.isArray(latestSnap.device_tracker) ? latestSnap.device_tracker : [];
+      if (trk.some((r) => r && r.online && !r.is_host) || (Number(latestSnap.active_devices) || 0) >= 1) return true;
+    }
+    const rKey = normalizeRoomKey(cfg.syncRoom || currentTabRoom);
+    const reg = readOpenTabsRegistry();
+    for (const [tok, rec] of Object.entries(reg)) {
+      if (tok === runtimeTabToken || !rec || typeof rec !== 'object') continue;
+      if (normalizeRoomKey(rec.room) === rKey && rec.connected) return true;
+    }
+    return false;
+  }
+
   function applyUniversalSnapshot(snap, allowStateMutate = true) {
     if (!snap || !snap.ok) {
       syncErrStreak += 1;
       const errMsg = snap && snap.error ? String(snap.error) : '';
       const isKeyErr = errMsg.includes('Wrong room key');
-      if (!syncOnline || syncErrStreak >= 4 || isKeyErr) {
+      if (!syncOnline || syncErrStreak >= 6 || isKeyErr) {
         syncOnline = false;
         const errTxt = errMsg ? ` (${errMsg.slice(0, 16)})` : '';
         $('sd-sync-st').textContent = isKeyErr ? 'KeyErr' : (cfg.syncUrl ? 'Err' : 'Off');
         $('sd-sync-st').title = cfg.syncUrl ? `Sync error${errTxt}` : '';
         $('sd-sync-st').style.color = isKeyErr ? '#f87171' : (cfg.syncUrl ? '#fb923c' : '#64748b');
         if (isKeyErr && !running) {
+          hostPausedResume = false;
+          hostPausedAt = 0;
           $('sd-status').textContent = 'Wrong Room Key — match Host Rm!';
         }
       }
@@ -1883,6 +1902,7 @@
     }
     syncErrStreak = 0;
     syncOnline = true;
+    lastHostOkAt = Date.now();
     latestSnap = snap;
     const se = Number(snap.session_elapsed) || 0;
     syncSessionElapsed = se > 0 ? se : 0;
@@ -1957,6 +1977,8 @@
     if (cmdSeq > Number(sess.lastCmdSeq)) {
       sess.lastCmdSeq = cmdSeq;
       if (remCmd === 'STOP') {
+        hostPausedResume = false;
+        hostPausedAt = 0;
         sess.waitingDeficitResume = false;
         sess.waitingHoldResume = false;
         sess.waitingGateResume = false;
@@ -4106,10 +4128,10 @@
       }
       if (!(await ensureHostAliveBeforeBet())) break;
       if (cfg.syncUrl && (cfg.isRecovery || (sess.tier >= 2 && hasOtherOnlinePeers()))) {
-        const tPre = cfg.syncUrl.startsWith('https://') ? 2200 : 1200;
-        const snapPre = await gmJson(buildSyncStateUrl(cfg.syncUrl), 'GET', null, tPre);
+        const tPre = cfg.syncUrl.startsWith('https://') ? 4000 : 2500;
+        const snapPre = await gmJsonRetry(buildSyncStateUrl(cfg.syncUrl), 'GET', null, tPre, 2);
         const oldT = sess.tier;
-        applyUniversalSnapshot(snapPre, true);
+        if (snapPre && snapPre.ok) applyUniversalSnapshot(snapPre, true);
         if (!running) break;
         if (oldT >= 2 && sess.tier === 1) {
           sess.rDozens = null;
@@ -4493,7 +4515,7 @@
             sess.waitingDeficitResume = false;
             $('sd-status').textContent = `STOPPED: Max Tier ${sess.tier} (Sync offline — paused safely)`;
           }
-          syncHandledStop = applyUniversalSnapshot(snap, true);
+          if (snap && snap.ok) syncHandledStop = applyUniversalSnapshot(snap, true);
         } else {
           gmJson(`${cfg.syncUrl}/sync/event`, 'POST', evPayload, 2500).then((snap) => {
             if (snap && snap.ok) { applyUniversalSnapshot(snap, !roundInFlight); render(); }
@@ -4588,11 +4610,11 @@
 
       if (!(await ensureHostAliveBeforeBet())) break;
       if (cfg.syncUrl && (cfg.isRecovery || (sess.tier >= 2 && hasOtherOnlinePeers() && !Boolean(sess.waitingForB || sess.waitingLowLoss)))) {
-        const tPre = cfg.syncUrl.startsWith('https://') ? 2200 : 1200;
+        const tPre = cfg.syncUrl.startsWith('https://') ? 4000 : 2500;
         $('sd-status').textContent = 'Checking LAN Universal Deficit...';
-        const snapPre = await gmJson(buildSyncStateUrl(cfg.syncUrl), 'GET', null, tPre);
+        const snapPre = await gmJsonRetry(buildSyncStateUrl(cfg.syncUrl), 'GET', null, tPre, 2);
         const oldT = sess.tier;
-        applyUniversalSnapshot(snapPre, true);
+        if (snapPre && snapPre.ok) applyUniversalSnapshot(snapPre, true);
         if (!running) break;
         if (oldT >= 2 && sess.tier === 1) {
           render();
@@ -5356,19 +5378,25 @@
               sess.waitingDeficitResume = false;
               running = false;
               $('sd-status').textContent = `STOPPED: Max Tier ${sess.tier} (Sync offline — paused safely)`;
-            } else if (syncErrStreak >= 4) {
+            } else if (syncErrStreak >= 6) {
               running = false;
-              sess.waitingHoldResume = false;
-              sess.waitingTurnResume = false;
-              $('sd-status').textContent = 'STOPPED: Host disconnected — paused safely';
+              syncOnline = false;
+              if (!sess.waitingDeficitResume && !sess.waitingHoldResume && !sess.waitingGateResume) {
+                hostPausedResume = true;
+                if (!hostPausedAt) hostPausedAt = Date.now();
+              }
+              if (rotateTurnStop && cfg.syncUrl && cfg.strategy === 'multi_series' && !isWaitBTriggerWinGateBlocked() && !checkWaitBCycleReload()) {
+                sess.waitingTurnResume = true;
+              }
+              $('sd-status').textContent = 'WAIT-HOST: Reconnecting to live Host...';
             } else {
               if (rotateTurnStop && cfg.syncUrl && cfg.strategy === 'multi_series' && !isWaitBTriggerWinGateBlocked() && !checkWaitBCycleReload()) {
                 sess.waitingTurnResume = true;
               }
-              $('sd-status').textContent = `Sync retry (${syncErrStreak}/4) — continuing...`;
+              $('sd-status').textContent = `Sync retry (${syncErrStreak}/6) — continuing...`;
             }
           }
-          syncHandledStop = applyUniversalSnapshot(snap, true);
+          if (snap && snap.ok) syncHandledStop = applyUniversalSnapshot(snap, true);
         } else {
           // Non-blocking in Tier 1 so Cloudflare/LAN latency never slows down bet cadence
           gmJson(`${cfg.syncUrl}/sync/event`, 'POST', evPayload, 2500).then((snap) => {
@@ -5674,8 +5702,10 @@
 
   $('sd-start').onclick = () => {
     reloadTimerToken += 1;
-    if (running) {
+    if (running || hostPausedResume) {
       running = false;
+      hostPausedResume = false;
+      hostPausedAt = 0;
       syncEpoch += 1;
       sess.autoResumeAfterReload = false;
       sess.waitingDeficitResume = false;
@@ -5743,8 +5773,8 @@
 
   async function ensureHostAliveBeforeBet() {
     if (!cfg.syncUrl) return true;
-    if (syncOnline && syncErrStreak < 4) return true;
-    const tPing = cfg.syncUrl.startsWith('https://') ? 4000 : 2500;
+    if (syncOnline && syncErrStreak < 6) return true;
+    const tPing = cfg.syncUrl.startsWith('https://') ? 4500 : 3000;
     const ping = await gmJsonRetry(buildSyncStateUrl(cfg.syncUrl, running, sess.waitingDeficitResume, captureLocalBalances()), 'GET', null, tPing, 3);
     if (ping && ping.ok) {
       applyUniversalSnapshot(ping, true);
@@ -5754,14 +5784,14 @@
     if (okRe) return Boolean(running);
     running = false;
     syncOnline = false;
-    sess.waitingTurnResume = false;
-    sess.waitingHoldResume = false;
-    sess.waitingGateResume = false;
-    sess.autoResumeAfterReload = false;
+    if (!sess.waitingDeficitResume && !sess.waitingHoldResume && !sess.waitingGateResume && !sess.waitingTurnResume) {
+      hostPausedResume = true;
+      if (!hostPausedAt) hostPausedAt = Date.now();
+    }
     sess.reloadWatchdogActive = false;
     commitActiveElapsed(true);
     refreshStartBtn();
-    $('sd-status').textContent = 'STOPPED: Host disconnected — paused safely';
+    $('sd-status').textContent = 'WAIT-HOST: Reconnecting to live Host...';
     saveState();
     render();
     if (trackerMode) renderTracker();
@@ -5774,19 +5804,33 @@
     try {
       const rm = String(cfg.syncRoom || 'default').trim() || 'default';
       const bPoll = captureLocalBalances();
-      let keyErrSnap = null;
+      let ownKeyErrSnap = null;
       const curClean = cleanSyncBase(cfg.syncUrl);
-      // First retry the user's current configured Host URL (never jump from Host 2/3/4 to Host 1 on a brief blip!)
+      const tried = [];
+      const curCands = [];
       if (curClean) {
-        const spCur = await gmJson(buildSyncStateUrl(curClean, running, sess.waitingDeficitResume, bPoll), 'GET', null, curClean.startsWith('https://') ? 4500 : 2200);
+        curCands.push(curClean);
+        try {
+          const uObj = new URL(curClean);
+          if (uObj.port && uObj.hostname !== '127.0.0.1' && uObj.hostname !== 'localhost') {
+            curCands.push(`http://127.0.0.1:${uObj.port}`);
+          }
+        } catch {}
+      }
+      // First retry configured Host URL and its exact same-port 127.0.0.1 alias
+      for (const ownCand of curCands) {
+        if (!ownCand || tried.includes(ownCand)) continue;
+        tried.push(ownCand);
+        const spCur = await gmJson(buildSyncStateUrl(ownCand, running, sess.waitingDeficitResume, bPoll), 'GET', null, ownCand.startsWith('https://') ? 4500 : 2800);
         if (spCur && spCur.ok) {
+          cfg.syncUrl = ownCand;
+          saveState();
           applyUniversalSnapshot(spCur, !running);
           render();
           return true;
         }
-        if (spCur && String(spCur.error || '').includes('Wrong room key')) keyErrSnap = spCur;
+        if (spCur && String(spCur.error || '').includes('Wrong room key') && !ownKeyErrSnap) ownKeyErrSnap = spCur;
       }
-      const tried = [curClean];
       const [lanUrlRaw, pubUrl] = await Promise.all([discoverLanUrl(rm), discoverPublicUrl(rm)]);
       const candUrls = [cleanSyncBase(lanUrlRaw), cleanSyncBase(pubUrl), DEFAULT_SYNC_URL];
       for (const p of [18765, 18767, 18769, 18771, 18773, 18775]) {
@@ -5795,12 +5839,8 @@
       for (const cand of candUrls) {
         if (!cand || tried.includes(cand)) continue;
         tried.push(cand);
-        const tOut = cand.startsWith('https://') ? 4000 : (cand.includes('127.0.0.1') ? 700 : 1600);
+        const tOut = cand.startsWith('https://') ? 4500 : (cand.includes('127.0.0.1') ? 2000 : 2400);
         const sp = await gmJson(buildSyncStateUrl(cand, running, sess.waitingDeficitResume, bPoll), 'GET', null, tOut);
-        if (sp && String(sp.error || '').includes('Wrong room key')) {
-          if (!keyErrSnap) keyErrSnap = sp;
-          continue;
-        }
         if (sp && sp.ok) {
           cfg.syncUrl = cand;
           saveState();
@@ -5809,7 +5849,8 @@
           return true;
         }
       }
-      if (keyErrSnap) applyUniversalSnapshot(keyErrSnap, false);
+      // Only raise Wrong Room Key if our OWN configured Host returned it (never from probing another Host port)
+      if (ownKeyErrSnap) applyUniversalSnapshot(ownKeyErrSnap, false);
       return false;
     } finally {
       syncReconnecting = false;
@@ -5832,12 +5873,12 @@
   (async function bgSyncLoop() {
     while (true) {
       const fastSeries = Boolean(cfg.strategy === 'multi_series' && sess.waitingTurnResume && !running);
-      await bgSleep(fastSeries ? 450 : 1500);
+      await bgSleep(fastSeries || hostPausedResume ? 650 : 1500);
       if (!cfg.syncUrl || syncPollBusy || roundInFlight || starting || manualBusy) continue;
       syncPollBusy = true;
       const pollEpoch = syncEpoch;
       try {
-        const tOut = cfg.syncUrl.startsWith('https://') ? 5500 : 2500;
+        const tOut = cfg.syncUrl.startsWith('https://') ? 5500 : 3000;
         const bPoll = captureLocalBalances();
         const snap = await gmJson(buildSyncStateUrl(cfg.syncUrl, running, sess.waitingDeficitResume, bPoll), 'GET', null, tOut);
         if (pollEpoch !== syncEpoch) continue;
@@ -5845,21 +5886,58 @@
         if (applyUniversalSnapshot(snap, !running && !roundInFlight)) {
           render();
           publishPresetToHub();
-        } else if (syncErrStreak >= 6 && (!snap || !String(snap.error || '').includes('Wrong room key'))) {
+          if (hostPausedResume && !running && !starting && !roundInFlight && !sess.recArmed) {
+            if (snap.stop_reason) {
+              hostPausedResume = false;
+              hostPausedAt = 0;
+            } else {
+              hostPausedResume = false;
+              hostPausedAt = 0;
+              const turnDevRec = String(snap.series_turn_device_id || '');
+              if (cfg.strategy === 'multi_series' && snap.series_running && !isWaitBTriggerWinGateBlocked() && ((turnDevRec && turnDevRec !== deviceId) || (!turnDevRec && Boolean(cfg.minActiveEnabled)))) {
+                sess.waitingTurnResume = true;
+                sess.seriesTurnSeq = Number(snap.series_turn_seq) || 0;
+                refreshStartBtn();
+                $('sd-status').textContent = 'WAIT-T: Turn rotated to peer';
+                saveState();
+                if (trackerMode) renderTracker();
+              } else {
+                startLoop().catch(() => {});
+              }
+            }
+          }
+        } else if (syncErrStreak >= 8 && (!snap || !String(snap.error || '').includes('Wrong room key'))) {
           const okRec = await tryAutoReconnectSync();
-          if (!okRec && running && !roundInFlight && cfg.syncUrl) {
-            running = false;
-            sess.waitingTurnResume = false;
-            sess.waitingHoldResume = false;
-            sess.waitingGateResume = false;
-            sess.autoResumeAfterReload = false;
-            sess.reloadWatchdogActive = false;
-            commitActiveElapsed(true);
-            refreshStartBtn();
-            $('sd-status').textContent = 'STOPPED: Host disconnected — paused safely';
-            saveState();
-            render();
-            if (trackerMode) renderTracker();
+          if (!okRec && (running || hostPausedResume) && !roundInFlight && cfg.syncUrl) {
+            if (!hostPausedAt) hostPausedAt = Date.now();
+            const hostStillSeen = hasLiveHostProof() || (Date.now() - hostPausedAt) <= 120000;
+            if (hostStillSeen) {
+              if (running) {
+                running = false;
+                commitActiveElapsed(true);
+                refreshStartBtn();
+              }
+              hostPausedResume = true;
+              $('sd-status').textContent = 'WAIT-HOST: Reconnecting to live Host...';
+              saveState();
+              render();
+              if (trackerMode) renderTracker();
+            } else {
+              running = false;
+              hostPausedResume = false;
+              hostPausedAt = 0;
+              sess.waitingTurnResume = false;
+              sess.waitingHoldResume = false;
+              sess.waitingGateResume = false;
+              sess.autoResumeAfterReload = false;
+              sess.reloadWatchdogActive = false;
+              commitActiveElapsed(true);
+              refreshStartBtn();
+              $('sd-status').textContent = 'STOPPED: Host disconnected — paused safely';
+              saveState();
+              render();
+              if (trackerMode) renderTracker();
+            }
           }
         }
       } finally {
