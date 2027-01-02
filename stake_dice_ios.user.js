@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      5.2.14
+// @version      5.2.15
 // @description  Overlay Split View, responsive horizontal 3-col HUD, pauseable Universal Timer + Profit Rate, live-only device name dedup, and short Host Code sync.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
@@ -24,7 +24,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '5.2.14';
+  const APP_VERSION = '5.2.15';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -5162,7 +5162,7 @@
         } else {
           commitActiveElapsed(true);
           running = false;
-          sess.waitingTurnResume = Boolean(cfg.syncUrl && cfg.strategy === 'multi_series' && hasPeers);
+          sess.waitingTurnResume = Boolean(cfg.syncUrl && cfg.strategy === 'multi_series' && hasOtherOnlinePeers());
           sess.reloadWatchdogActive = false;
           sess.autoResumeAfterReload = false;
           $('sd-status').textContent = `WAIT-T: 1 loss → rotate T${sess.tier} S${sess.currentStep}`;
