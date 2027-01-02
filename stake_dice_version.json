@@ -1,8 +1,8 @@
 {
-  "version": "5.2.16",
+  "version": "5.2.17",
   "min_supported": "5.0.0",
-  "download_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.16/StakeDiceOverlay.exe",
+  "download_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.17/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "BEB1ACA7E9D976B5C0B292BE597B4CA56249D9DF9A6F92861B9F74A358285160",
-  "notes": "v5.2.16: Eliminate false STOP:Host & Wrong Room Key hijack from other ports, add WAIT-HOST auto-resume up to 120s while live tracker/tabs show Host alive, move SyncRoomStore periodic save off lock, and fix AutoSw COMPLETE falsely hitting UNIVERSAL_GOAL_REACHED"
+  "sha256": "114E701E4C3B31F247F070E9FDC79F38FAD1D13B25EC1AF55CC26928FF762184",
+  "notes": "v5.2.17: Self-heal multi_series sr=False all-WAIT-T deadlock (T1/T4), plus smart NoRoll live-balance check, exponential backoff, and clean reload recovery instead of false STOP:NoRl"
 }

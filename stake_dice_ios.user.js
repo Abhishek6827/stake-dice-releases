@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      5.2.16
+// @version      5.2.17
 // @description  Overlay Split View, responsive horizontal 3-col HUD, pauseable Universal Timer + Profit Rate, live-only device name dedup, and short Host Code sync.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
@@ -24,7 +24,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '5.2.16';
+  const APP_VERSION = '5.2.17';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -4711,6 +4711,10 @@
       setReactInput(input, betStr);
       await bgSleep(70);
       if (!running) { roundInFlight = false; break; }
+      for (let wBtn = 0; wBtn < 4 && btn.disabled && running; wBtn++) {
+        await bgSleep(100);
+      }
+      if (!running) { roundInFlight = false; break; }
 
       const before = getLatestPillInfo();
       btn.click();
@@ -4733,14 +4737,37 @@
         cachedBetBtn = null;
         cachedPillsParent = null;
         lastFallbackPillScan = 0;
-        if (noRollCount >= 5) {
+        const bNr = parseFloat(findLiveBalanceStr() || '');
+        const sNr = parseFloat(betStr || '') || 0;
+        const lowBalNr = Number.isFinite(bNr) && sNr > 0 && (bNr + 1e-12) < sNr;
+        if (lowBalNr && noRollCount >= 3) {
           running = false;
+          hostPausedResume = false;
+          hostPausedAt = 0;
+          sess.reloadWatchdogActive = false;
+          $('sd-status').textContent = 'Stopped: Out of balance';
+          break;
+        }
+        if (noRollCount >= 8) {
+          if (!lowBalNr && !cfg.disableLoopOnReload) {
+            commitActiveElapsed(true);
+            sess.autoResumeAfterReload = true;
+            saveState();
+            try { window.name = cycleTokenName; } catch {}
+            $('sd-status').textContent = 'Stake stalled (no roll) — reloading tab cleanly...';
+            location.reload();
+            return;
+          }
+          running = false;
+          hostPausedResume = false;
+          hostPausedAt = 0;
           sess.reloadWatchdogActive = false;
           $('sd-status').textContent = 'Stopped: Out of balance / No roll';
           break;
         }
-        $('sd-status').textContent = `No roll detected (${noRollCount}/5) — retrying`;
-        await bgSleep(1200);
+        const coolMs = Math.min(5000, 1200 + noRollCount * 600);
+        $('sd-status').textContent = `No roll (${noRollCount}/8) — cooling ${(coolMs / 1000).toFixed(1)}s...`;
+        await bgSleep(coolMs);
         continue;
       }
 
