@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Stake Dice Progression & Goal HUD (iOS Safari / Mobile / Desktop)
 // @namespace    https://github.com/Abhishek6827/stake-dice-releases
-// @version      5.2.11
+// @version      5.2.12
 // @description  Overlay Split View, responsive horizontal 3-col HUD, pauseable Universal Timer + Profit Rate, live-only device name dedup, and short Host Code sync.
 // @match        *://*/*casino/games/*dice*
 // @match        *://*/*casino/games/*roulette*
@@ -24,7 +24,7 @@
   if (window.__stakeDiceHudLoaded) return;
   window.__stakeDiceHudLoaded = true;
 
-  const APP_VERSION = '5.2.11';
+  const APP_VERSION = '5.2.12';
 
   // Unthrottled Web Worker timer (prevents Chrome 1000ms background/minimized tab timer throttling)
   const bgSleep = (() => {
@@ -720,11 +720,18 @@
     },
     saved.sess || {}
   );
-  // Reset ephemeral cursors on page load (lastConfigSeq/lastPatternSeq/lastCmdSeq latch current Hub seq so reloads/resets NEVER overwrite local inputs unless Sync Inputs or Split is clicked!)
+  // Never auto-start betting or restore armed waits on page load, reload, or duplicate tab
   Object.assign(sess, {
     lastConfigSeq: -1,
     lastPatternSeq: -1,
     lastCmdSeq: -1,
+    autoResumeAfterReload: false,
+    reloadWatchdogActive: false,
+    waitingTurnResume: false,
+    waitingHoldResume: false,
+    waitingGateResume: false,
+    waitingDeficitResume: false,
+    recArmed: false,
   });
   if (sess.holdUnlockedStep === undefined) {
     sess.holdUnlockedStep = sess.holdUnlockedStreak ? (Number(sess.currentStep) || 0) : 0;
@@ -1851,7 +1858,7 @@
       syncErrStreak += 1;
       const errMsg = snap && snap.error ? String(snap.error) : '';
       const isKeyErr = errMsg.includes('Wrong room key');
-      if (!syncOnline || syncErrStreak >= 2 || isKeyErr) {
+      if (!syncOnline || syncErrStreak >= 4 || isKeyErr) {
         syncOnline = false;
         const errTxt = errMsg ? ` (${errMsg.slice(0, 16)})` : '';
         $('sd-sync-st').textContent = isKeyErr ? 'KeyErr' : (cfg.syncUrl ? 'Err' : 'Off');
@@ -1933,7 +1940,8 @@
     const cmdSeq = Number(snap.cmd_seq) || 0;
     const remCmd = String(snap.remote_cmd || '').toUpperCase();
     if (Number(sess.lastCmdSeq) < 0 || sess.lastCmdSeq === undefined) {
-      sess.lastCmdSeq = (cmdSeq > 0 && isFreshTs(snap.cmd_ts)) ? Math.max(0, cmdSeq - 1) : cmdSeq;
+      // Latch current Host cmdSeq on load/connect so newly opened/duplicated/reloaded tabs NEVER auto-bet from an older START
+      sess.lastCmdSeq = cmdSeq;
     }
     if (cmdSeq > Number(sess.lastCmdSeq)) {
       sess.lastCmdSeq = cmdSeq;
@@ -4083,6 +4091,7 @@
         await bgSleep(700);
         continue;
       }
+      if (!(await ensureHostAliveBeforeBet())) break;
       if (cfg.syncUrl && (cfg.isRecovery || (sess.tier >= 2 && hasOtherOnlinePeers()))) {
         const tPre = cfg.syncUrl.startsWith('https://') ? 2200 : 1200;
         const snapPre = await gmJson(buildSyncStateUrl(cfg.syncUrl), 'GET', null, tPre);
@@ -4560,6 +4569,7 @@
         continue;
       }
 
+      if (!(await ensureHostAliveBeforeBet())) break;
       if (cfg.syncUrl && (cfg.isRecovery || (sess.tier >= 2 && hasOtherOnlinePeers() && !Boolean(sess.waitingForB || sess.waitingLowLoss)))) {
         const tPre = cfg.syncUrl.startsWith('https://') ? 2200 : 1200;
         $('sd-status').textContent = 'Checking LAN Universal Deficit...';
@@ -5318,15 +5328,12 @@
               roundInFlight = false;
               break;
             }
-          } else if (hitMaxTierStop) {
+          } else {
+            running = false;
             sess.waitingDeficitResume = false;
-            $('sd-status').textContent = `STOPPED: Max Tier ${sess.tier} (Sync offline — paused safely)`;
-          } else if (enterHoldStop) {
             sess.waitingHoldResume = false;
-            $('sd-status').textContent = `WAIT-H paused (Sync offline)`;
-          } else if (rotateTurnStop) {
             sess.waitingTurnResume = false;
-            $('sd-status').textContent = `WAIT-T paused (Sync offline)`;
+            $('sd-status').textContent = 'STOPPED: Host disconnected — paused safely';
           }
           syncHandledStop = applyUniversalSnapshot(snap, true);
         } else {
@@ -5335,6 +5342,8 @@
             if (snap && snap.ok) {
               applyUniversalSnapshot(snap, !roundInFlight);
               render();
+            } else if (cfg.syncUrl) {
+              syncErrStreak += 1;
             }
           });
         }
@@ -5693,20 +5702,62 @@
     startLoop();
   };
 
+  async function ensureHostAliveBeforeBet() {
+    if (!cfg.syncUrl) return true;
+    if (syncOnline && syncErrStreak < 4) return true;
+    const tPing = cfg.syncUrl.startsWith('https://') ? 3500 : 2000;
+    const ping = await gmJson(buildSyncStateUrl(cfg.syncUrl, running, sess.waitingDeficitResume, captureLocalBalances()), 'GET', null, tPing);
+    if (ping && ping.ok) {
+      applyUniversalSnapshot(ping, true);
+      return Boolean(running);
+    }
+    running = false;
+    syncOnline = false;
+    sess.waitingTurnResume = false;
+    sess.waitingHoldResume = false;
+    sess.waitingGateResume = false;
+    sess.autoResumeAfterReload = false;
+    sess.reloadWatchdogActive = false;
+    commitActiveElapsed(true);
+    refreshStartBtn();
+    $('sd-status').textContent = 'STOPPED: Host disconnected — paused safely';
+    saveState();
+    render();
+    if (trackerMode) renderTracker();
+    return false;
+  }
+
   async function tryAutoReconnectSync() {
-    if (syncReconnecting || !cfg.syncUrl) return;
+    if (syncReconnecting || !cfg.syncUrl) return false;
     syncReconnecting = true;
     try {
       const rm = String(cfg.syncRoom || 'default').trim() || 'default';
       const bPoll = captureLocalBalances();
       let keyErrSnap = null;
-      const tried = [];
-      for (const [cand, tOut] of [[LOCAL_SYNC_URL, 700], [DEFAULT_SYNC_URL, 1400]]) {
-        if (tried.includes(cand)) continue;
+      const curClean = cleanSyncBase(cfg.syncUrl);
+      // First retry the user's current configured Host URL (never jump from Host 2/3/4 to Host 1 on a brief blip!)
+      if (curClean) {
+        const spCur = await gmJson(buildSyncStateUrl(curClean, running, sess.waitingDeficitResume, bPoll), 'GET', null, curClean.startsWith('https://') ? 4500 : 2200);
+        if (spCur && spCur.ok) {
+          applyUniversalSnapshot(spCur, !running);
+          render();
+          return true;
+        }
+        if (spCur && String(spCur.error || '').includes('Wrong room key')) keyErrSnap = spCur;
+      }
+      const tried = [curClean];
+      const [lanUrlRaw, pubUrl] = await Promise.all([discoverLanUrl(rm), discoverPublicUrl(rm)]);
+      const candUrls = [cleanSyncBase(lanUrlRaw), cleanSyncBase(pubUrl), DEFAULT_SYNC_URL];
+      for (const p of [18765, 18767, 18769, 18771, 18773, 18775]) {
+        candUrls.push(`http://127.0.0.1:${p}`);
+      }
+      for (const cand of candUrls) {
+        if (!cand || tried.includes(cand)) continue;
         tried.push(cand);
+        const tOut = cand.startsWith('https://') ? 4000 : (cand.includes('127.0.0.1') ? 700 : 1600);
         const sp = await gmJson(buildSyncStateUrl(cand, running, sess.waitingDeficitResume, bPoll), 'GET', null, tOut);
         if (sp && String(sp.error || '').includes('Wrong room key')) {
-          keyErrSnap = sp;
+          if (!keyErrSnap) keyErrSnap = sp;
           continue;
         }
         if (sp && sp.ok) {
@@ -5714,33 +5765,11 @@
           saveState();
           applyUniversalSnapshot(sp, !running);
           render();
-          return;
-        }
-      }
-      const [lanUrlRaw, pubUrl] = await Promise.all([discoverLanUrl(rm), discoverPublicUrl(rm)]);
-      const lanUrl = cleanSyncBase(lanUrlRaw);
-      if (lanUrl && !tried.includes(lanUrl)) {
-        const lanSnap = await gmJson(buildSyncStateUrl(lanUrl, running, sess.waitingDeficitResume, bPoll), 'GET', null, 1600);
-        if (lanSnap && lanSnap.ok) {
-          cfg.syncUrl = lanUrl;
-          saveState();
-          applyUniversalSnapshot(lanSnap, !running);
-          render();
-          return;
-        }
-      }
-      if (pubUrl) {
-        const pubSnap = await gmJson(buildSyncStateUrl(pubUrl, running, sess.waitingDeficitResume, bPoll), 'GET', null, 4000);
-        if (pubSnap && pubSnap.ok) {
-          cfg.syncUrl = pubUrl;
-          saveState();
-          applyUniversalSnapshot(pubSnap, !running);
-          render();
-          if (!running) $('sd-status').textContent = `Auto-reconnected Public (${syncDevs}d)`;
-          return;
+          return true;
         }
       }
       if (keyErrSnap) applyUniversalSnapshot(keyErrSnap, false);
+      return false;
     } finally {
       syncReconnecting = false;
     }
@@ -5775,126 +5804,34 @@
         if (applyUniversalSnapshot(snap, !running && !roundInFlight)) {
           render();
           publishPresetToHub();
-        } else if (syncErrStreak >= 3 && (!snap || !String(snap.error || '').includes('Wrong room key'))) tryAutoReconnectSync();
+        } else if (syncErrStreak >= 6 && (!snap || !String(snap.error || '').includes('Wrong room key'))) {
+          const okRec = await tryAutoReconnectSync();
+          if (!okRec && running && !roundInFlight && cfg.syncUrl) {
+            running = false;
+            sess.waitingTurnResume = false;
+            sess.waitingHoldResume = false;
+            sess.waitingGateResume = false;
+            sess.autoResumeAfterReload = false;
+            sess.reloadWatchdogActive = false;
+            commitActiveElapsed(true);
+            refreshStartBtn();
+            $('sd-status').textContent = 'STOPPED: Host disconnected — paused safely';
+            saveState();
+            render();
+            if (trackerMode) renderTracker();
+          }
+        }
       } finally {
         syncPollBusy = false;
       }
     }
   })();
 
-  // Every 75s watchdog: recover reload failures / stalled loops (NEVER restarts deficit-stopped devices)
-  setInterval(async () => {
-    if (running || starting || roundInFlight || sess.waitingDeficitResume || !sess.reloadWatchdogActive || cfg.disableLoopOnReload) {
-      return;
-    }
-    if (cfg.syncUrl) {
-      const tOut = cfg.syncUrl.startsWith('https://') ? 4000 : 2500;
-      const bPoll = captureLocalBalances();
-      const snap = await gmJson(buildSyncStateUrl(cfg.syncUrl, running, sess.waitingDeficitResume, bPoll), 'GET', null, tOut);
-      if (snap && snap.ok && snap.stop_reason) {
-        sess.reloadWatchdogActive = false;
-        saveState();
-        return;
-      }
-    }
-    if (arePageControlsReady()) {
-      $('sd-status').textContent = 'Watchdog recovered page — resuming Auto-Loop...';
-      if (
-      cfg.strategy === 'multi_series' &&
-      cfg.syncUrl &&
-      syncOnline &&
-      latestSnap && latestSnap.ok && latestSnap.series_running &&
-      !isWaitBTriggerWinGateBlocked()
-    ) {
-      const tMan = String(latestSnap.series_turn_device_id || '');
-      if ((tMan && tMan !== deviceId) || (!tMan && Boolean(cfg.minActiveEnabled))) {
-        sess.waitingTurnResume = true;
-        sess.seriesTurnSeq = Number(latestSnap.series_turn_seq) || 0;
-        refreshStartBtn();
-        $('sd-status').textContent = !tMan
-          ? `WAIT-T: Waiting Min Run (${cfg.minActiveDevices} eligible >70%)...`
-          : "WAIT-T: Peer's turn in Series mode";
-        saveState();
-        if (trackerMode) renderTracker();
-        return;
-      }
-    }
-    startLoop();
-      return;
-    }
-    sess.autoResumeAfterReload = true;
-    saveState();
-    $('sd-status').textContent = 'Reload failed/stalled — Watchdog reloading page...';
-    location.reload();
-  }, 75000);
-
+  // Never auto-start or auto-reload stopped/reloaded tabs via watchdog (explicit user or live Host START only)
   setTimeout(() => checkScriptUpdate(true), 1500);
   setActiveTab(activeTab);
   refreshStartBtn();
   if (isRecWaitState()) {
     $('sd-status').textContent = 'Recovery Standby — waiting Deficit > 0';
-  }
-
-  if (sess.autoResumeAfterReload) {
-    sess.autoResumeAfterReload = false;
-    sess.recArmed = false;
-    reloadWaitActive = true;
-    sess.reloadWatchdogActive = !cfg.disableLoopOnReload && !sess.waitingDeficitResume;
-    saveState();
-    const myToken = ++reloadTimerToken;
-    (async () => {
-      try {
-        const waitSec = Math.max(0, parseFloat(cfg.reloadWaitSec ?? 10) || 0);
-        for (let left = Math.ceil(waitSec); left > 0; left--) {
-          if (myToken !== reloadTimerToken) return;
-          $('sd-status').textContent = `Reload wait: ${left}s / ${Math.ceil(waitSec)}s...`;
-          await bgSleep(1000);
-        }
-        if (myToken !== reloadTimerToken) return;
-        $('sd-status').textContent = 'Page reloaded — checking Stake Bet button...';
-        const ok = await waitForPageReady(90000);
-        if (myToken !== reloadTimerToken) return;
-        reloadWaitActive = false;
-        if (ok && !sess.waitingDeficitResume) {
-          if (cfg.isRecovery && cfg.syncUrl) {
-            const bChk = captureLocalBalances();
-            const sChk = await gmJson(buildSyncStateUrl(cfg.syncUrl, false, false, bChk), 'GET', null, 3000);
-            if (sChk && sChk.ok && (parseFloat(sChk.universal_deficit) || 0) <= 0) {
-              enterRecWaitStandby('Universal Deficit = 0! Back to REC-WAIT standby');
-              return;
-            }
-          }
-          if (
-      cfg.strategy === 'multi_series' &&
-      cfg.syncUrl &&
-      syncOnline &&
-      latestSnap && latestSnap.ok && latestSnap.series_running &&
-      !isWaitBTriggerWinGateBlocked()
-    ) {
-      const tMan = String(latestSnap.series_turn_device_id || '');
-      if ((tMan && tMan !== deviceId) || (!tMan && Boolean(cfg.minActiveEnabled))) {
-        sess.waitingTurnResume = true;
-        sess.seriesTurnSeq = Number(latestSnap.series_turn_seq) || 0;
-        refreshStartBtn();
-        $('sd-status').textContent = !tMan
-          ? `WAIT-T: Waiting Min Run (${cfg.minActiveDevices} eligible >70%)...`
-          : "WAIT-T: Peer's turn in Series mode";
-        saveState();
-        if (trackerMode) renderTracker();
-        return;
-      }
-    }
-    startLoop();
-        } else if (!sess.waitingDeficitResume) {
-          sess.reloadWatchdogActive = !cfg.disableLoopOnReload;
-          saveState();
-          $('sd-status').textContent = sess.reloadWatchdogActive
-            ? 'Reload timeout (90s) — Watchdog rechecking every 75s...'
-            : 'Reload timeout (90s) — press START';
-        }
-      } finally {
-        if (myToken === reloadTimerToken) reloadWaitActive = false;
-      }
-    })();
   }
 })();

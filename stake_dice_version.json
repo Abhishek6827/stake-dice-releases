@@ -1,9 +1,9 @@
 {
-  "version": "5.2.11",
-  "script_version": "5.2.11",
-  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.11/StakeDiceOverlay.exe",
-  "download_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.11/StakeDiceOverlay.exe",
+  "version": "5.2.12",
+  "script_version": "5.2.12",
+  "exe_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.12/StakeDiceOverlay.exe",
+  "download_url": "https://github.com/Abhishek6827/stake-dice-releases/releases/download/v5.2.12/StakeDiceOverlay.exe",
   "script_url": "https://raw.githubusercontent.com/Abhishek6827/stake-dice-releases/main/stake_dice_ios.user.js",
-  "sha256": "61a887f5d9e811149d1909b06bcbd995060ef1ea9116c923485c178300a9d284",
-  "notes": "v5.2.11: Unthrottled Web Worker multi-tab registry heartbeat (35s TTL) & live deviceId collision prevention so 5+ tabs in 1 Chrome profile always show every peer."
+  "sha256": "39f4d5daf4578b7bbe74ee4953a3ca1443dd15868cbe387f57b08a4f9bcbc670",
+  "notes": "v5.2.12: 4-Host/20-device TCP backlog 64 + throttled sync save, URL-preserving reconnect, zero self-betting on open/duplicate/reload, & pause on Host disconnect."
 }
